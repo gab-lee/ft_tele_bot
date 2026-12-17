@@ -219,6 +219,35 @@ def slot_windows(slots: list[dict[str, Any]]) -> list[Window]:
     return windows
 
 
+def plan_slot_reminders(windows: list[Window], seen: set[str],
+                        now: datetime, remind_minutes: int,
+                        tz: tzinfo) -> list[Note]:
+    """A reminder before each open slot starts.
+
+    Booked parts already get the evaluation reminder, so this says how much
+    of the slot is still free.
+    """
+    notes: list[Note] = []
+    for w in windows:
+        key = f"slot:{int(w.begin.timestamp())}"
+        if key in seen or not now <= w.begin <= now + timedelta(
+                minutes=remind_minutes):
+            continue
+        minutes = max(1, int((w.begin - now).total_seconds() // 60))
+        if not w.booked:
+            state = "Nobody has booked it yet."
+        elif not w.free_ids:
+            state = "It is fully booked."
+        else:
+            state = "Part of it is booked."
+        notes.append(Note(key, (
+            f"Your evaluation slot starts in {minutes} min: "
+            f"{w.begin.astimezone(tz):%a %d %b %H:%M} to "
+            f"{w.end.astimezone(tz):%H:%M}. {state}"
+        )))
+    return notes
+
+
 def format_windows(windows: list[Window], tz: tzinfo) -> str:
     if not windows:
         return block("Slots", [], ["You have no open evaluation slots."])

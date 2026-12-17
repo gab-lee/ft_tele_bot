@@ -76,3 +76,22 @@ def test_clear_deletes_back_from_message() -> None:
 def test_help_has_no_any_login_section() -> None:
     assert "any login" not in handlers.HELP
     assert "/clear" in handlers.HELP
+
+
+def test_slot_menu_button_moves_one_step() -> None:
+    from zoneinfo import ZoneInfo
+    edits: list[tuple[str, Any]] = []
+
+    async def edit_message_text(text: str, reply_markup: Any = None) -> None:
+        edits.append((text, reply_markup))
+
+    query: Any = SimpleNamespace(edit_message_text=edit_message_text)
+    context: Any = SimpleNamespace(bot_data={"config": SimpleNamespace(
+        timezone=ZoneInfo("Asia/Singapore"))})
+    asyncio.run(handlers._slot_menu(query, "os:days", context))
+    text, markup = edits[-1]
+    assert text.startswith("Open an evaluation slot")
+    first = markup.inline_keyboard[0][0]
+    assert first.callback_data.startswith("os:d:")
+    asyncio.run(handlers._slot_menu(query, "os:d:20000101", context))
+    assert edits[-1][0].startswith("That time has passed")

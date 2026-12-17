@@ -11,7 +11,7 @@ from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from . import format as fmt
-from . import holygraph
+from . import holygraph, slotmenu
 from .accounts import Accounts, NotLinked
 from .config import Config
 from .intra import IntraClient, IntraError
@@ -29,9 +29,10 @@ HELP = (
     "/logtime [days]  hours on campus (default 7 days)\n"
     "/evals  your upcoming evaluations\n"
     "/slots  your open evaluation slots\n"
-    "/openslot 2026-12-20 14:00 60  open a slot (date, time, minutes)\n"
+    "/openslot  open a slot from a menu (day, time, length)\n"
     "/closeslot 1  close slot number 1 from /slots\n"
-    "/notify on|off  messages for new evaluations and reminders\n"
+    "/notify on|off  messages for bookings and reminders for evaluations "
+    "and slots\n"
     "/catchup [days]  messages I sent you (default 7 days, up to 30)\n"
     "/exams  the next 4 exams at your campus\n"
     "/peek  who is logged in at your campus now\n"
@@ -277,13 +278,25 @@ def _confirm(yes_label: str, yes_data: str) -> InlineKeyboardMarkup:
     ]])
 
 
+def _markup(step: slotmenu.Step) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data=data)
+         for label, data in row]
+        for row in step.rows
+    ])
+
+
 @guarded
 async def openslot_cmd(update: Update, context: Ctx) -> None:
     await _accounts(context).get(_uid(update) or 0)
     tz = _config(context).timezone
     args = context.args or []
-    usage = ("Usage: /openslot 2026-12-20 14:00 60\n"
-             "(date, start time, minutes in steps of 15)")
+    if not args:
+        step = slotmenu.day_step(datetime.now(tz))
+        await _send(update, step.text, _markup(step))
+        return
+    usage = ("Send /openslot alone for the menu, or type it out:\n"
+             "/openslot 2026-12-20 14:00 60 (date, start time, minutes)")
     if len(args) < 2:
         await _send(update, usage)
         return
@@ -293,15 +306,16 @@ async def openslot_cmd(update: Update, context: Ctx) -> None:
     except ValueError:
         await _send(update, usage)
         return
-    if minutes % 15 or not 15 <= minutes <= 480:
-        await _send(update, "Minutes must be a multiple of 15, up to 480.")
+    if minutes % 15 or not 60 <= minutes <= 480:
+        await _send(update, "Minutes must be a multiple of 15, from 60 to "
+                    "480.")
         return
     begin = begin.replace(tzinfo=tz)
     if begin.minute % 15:
         await _send(update, "Start on a quarter hour, like 14:00 or 14:15.")
         return
-    if begin <= datetime.now(tz):
-        await _send(update, "That time has passed.")
+    if begin < slotmenu.earliest_start(datetime.now(tz)):
+        await _send(update, "Start at least 30 minutes from now.")
         return
     end = begin + timedelta(minutes=minutes)
     await _send(
@@ -310,6 +324,33 @@ async def openslot_cmd(update: Update, context: Ctx) -> None:
         f"({tz.key})? Other students can then book you to evaluate them.",
         _confirm("Open slot", f"open:{int(begin.timestamp())}:{minutes}"),
     )
+
+
+async def _slot_menu(query: Any, data: str, context: Ctx) -> None:
+    """Move the /openslot menu one step, editing the same message."""
+    tz = _config(context).timezone
+    now = datetime.now(tz)
+    parts = data.split(":")
+    step: slotmenu.Step | None = None
+    try:
+        if parts[1] == "days":
+            step = slotmenu.day_step(now)
+        elif parts[1] == "d":
+            step = slotmenu.hour_step(now, parts[2])
+        elif parts[1] == "h":
+            step = slotmenu.minute_step(now, parts[2], parts[3])
+        elif parts[1] == "m":
+            step = slotmenu.length_step(now, parts[2], parts[3], tz)
+        elif parts[1] == "c":
+            step = slotmenu.confirm_step(now, int(parts[2]), int(parts[3]),
+                                         tz)
+    except (IndexError, ValueError):
+        step = None
+    if step is None:
+        await query.edit_message_text(
+            "That time has passed. Send /openslot to pick again.")
+        return
+    await query.edit_message_text(step.text, reply_markup=_markup(step))
 
 
 @guarded
@@ -347,6 +388,9 @@ async def button(update: Update, context: Ctx) -> None:
     await query.answer()
     if query.data == "cancel":
         await query.edit_message_text("Cancelled. Nothing changed.")
+        return
+    if query.data.startswith("os:"):
+        await _slot_menu(query, query.data, context)
         return
     acc = await _accounts(context).get(query.from_user.id)
     tz = _config(context).timezone

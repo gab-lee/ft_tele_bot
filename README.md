@@ -8,10 +8,10 @@ Telegram.
 |---|---|
 | `/start`, `/login` | Sends a "Sign in with 42" button. After sign-in the bot knows your login. |
 | `/evals` | Your upcoming evaluations, as evaluator and as evaluated |
-| `/notify on` / `off` | Messages when an evaluation is booked, and a reminder before it starts (on by default) |
+| `/notify on` / `off` | Messages when an evaluation is booked (including someone booking your slot), a reminder before each evaluation, and a reminder before each open slot starts (on by default) |
 | `/catchup [days]` | The evaluation messages the bot sent you, oldest first (default 7 days, up to 30) |
 | `/slots` | Your open evaluation slots |
-| `/openslot 2026-12-20 14:00 60` | Opens an evaluation slot (date, start time, minutes in steps of 15), after a confirm button |
+| `/openslot` | Opens an evaluation slot from a button menu: day, start time, length, then a confirm button (see below). `/openslot 2026-12-20 14:00 60` still works typed. |
 | `/closeslot 1` | Closes slot number 1 from `/slots`, after a confirm button. Booked parts stay. |
 | `/user` | Name, campus, where they are logged in, level, eval points, wallet |
 | `/logtime [days]` | Hours on campus over the last N days (default 7, max 90) |
@@ -37,6 +37,27 @@ at a time. In a private chat a bot may delete both its own messages and
 yours, but only ones sent less than 48 hours ago. Older messages stay; use
 Telegram's own "Clear history" for those. `/clear` does not sign you out and
 does not empty the `/catchup` history.
+
+### Opening a slot from the menu
+
+`/openslot` with nothing after it shows buttons, edited in place at each step:
+pick the day (today and the next 13 days), the start hour, the quarter hour,
+then the length (1h, 1h30, 2h, 3h or 4h). The last step shows the slot and an
+"Open slot" button; nothing is created on the intra until you press it. Every
+step has Back and Cancel.
+
+The 42 API docs are behind a 42 sign-in and do not list the slot rules, so
+the menu follows the intra's own slot form: start at least 30 minutes from
+now, on a quarter hour, at least 1 hour long, up to 2 weeks ahead. If the
+intra refuses a slot anyway, the bot shows the intra's reason.
+
+### Slot reminders
+
+With `/notify on`, the bot checks your slots (`GET /v2/me/slots`) every
+`POLL_MINUTES` and messages you `REMIND_MINUTES` (default 30) before each
+open slot starts, saying whether anyone booked it. When someone books one of
+your slots, the intra creates an evaluation, so you get the "New evaluation
+booked" message, then the usual evaluation reminder.
 
 ## What the bot cannot do
 
@@ -153,12 +174,12 @@ database alone does not reveal them.
 | `synced` | BOOLEAN | False until the first check, which records existing evaluations without messaging |
 | `updated_at` | DOUBLE PRECISION | Last write (Unix time) |
 
-### `seen`: which evaluation events were already handled
+### `seen`: which evaluation and slot events were already handled
 
 | Column | Type | Meaning |
 |---|---|---|
 | `telegram_id` | BIGINT | Whose event |
-| `key` | TEXT | `new:<scale team id>` or `remind:<scale team id>` |
+| `key` | TEXT | `new:<scale team id>`, `remind:<scale team id>` or `slot:<slot start, Unix time>` |
 | `created_at` | DOUBLE PRECISION | When it was recorded (Unix time) |
 
 Primary key: (`telegram_id`, `key`). This stops the same message going out twice.

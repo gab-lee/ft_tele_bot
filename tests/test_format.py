@@ -182,3 +182,20 @@ def test_clear_batches() -> None:
     assert batches[0] == list(range(151, 251))
     assert batches[-1][0] == 1
     assert fmt.clear_batches(3) == [[1, 2, 3]]
+
+
+def test_slot_reminders() -> None:
+    from zoneinfo import ZoneInfo
+    sg = ZoneInfo("Asia/Singapore")
+    now = datetime(2026, 12, 17, 3, 0, tzinfo=timezone.utc)
+    soon = fmt.Window(now + timedelta(minutes=20),
+                      now + timedelta(minutes=80), (1, 2), 0)
+    later = fmt.Window(now + timedelta(hours=3), now + timedelta(hours=4),
+                       (3,), 1)
+    notes = fmt.plan_slot_reminders([soon, later], set(), now, 30, sg)
+    assert len(notes) == 1
+    assert notes[0].text is not None
+    assert "starts in 20 min" in notes[0].text
+    assert "Thu 17 Dec 11:20 to 12:20" in notes[0].text
+    assert "Nobody has booked" in notes[0].text
+    assert fmt.plan_slot_reminders([soon], {notes[0].key}, now, 30, sg) == []

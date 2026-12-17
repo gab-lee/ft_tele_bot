@@ -1,4 +1,5 @@
-"""Background check: message people about new and soon evaluations.
+"""Background check: message people about new and soon evaluations, and
+about their open slots shortly before they start.
 
 Runs every POLL_MINUTES while the service is awake. On Render's free plan,
 keep it awake with a free pinger (see the README), or checks only happen
@@ -45,6 +46,16 @@ async def check_all(context: ContextTypes.DEFAULT_TYPE) -> None:
             continue
         notes = fmt.plan_notifications(
             evals, acc.login, await store.seen(acc.telegram_id), acc.synced,
+            datetime.now(timezone.utc), config.remind_minutes,
+            config.timezone,
+        )
+        try:
+            windows = fmt.slot_windows(await accounts.slots(acc))
+        except (NotLinked, IntraError) as err:
+            log.warning("slot check for %s failed: %s", acc.telegram_id, err)
+            windows = []
+        notes += fmt.plan_slot_reminders(
+            windows, await store.seen(acc.telegram_id),
             datetime.now(timezone.utc), config.remind_minutes,
             config.timezone,
         )
