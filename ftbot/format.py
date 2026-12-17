@@ -235,3 +235,125 @@ def format_catchup(history: list[tuple[float, str]], days: int,
     if len(history) > 30:
         lines.append(f"Showing the latest 30 of {len(history)}.")
     return "\n".join(lines)
+
+
+# ---- stats, holy graph, exams, who is on campus ---------------------------
+
+CORE_CURSUS_ID = 21  # 42cursus (the Common Core)
+RANK_RE = re.compile(r"common-core-rank-(\d+)$")
+TELEGRAM_LIMIT = 4000
+
+
+def split_message(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
+    """Split a long message on line breaks so each part fits in Telegram."""
+    parts: list[str] = []
+    current = ""
+    for line in text.split("\n"):
+        line = line[:limit]
+        if current and len(current) + 1 + len(line) > limit:
+            parts.append(current)
+            current = line
+        else:
+            current = f"{current}\n{line}" if current else line
+    if current or not parts:
+        parts.append(current)
+    return parts
+
+
+def primary_campus(user: dict[str, Any]) -> tuple[int, str] | None:
+    """The person's main campus as (id, name)."""
+    campuses = {int(c["id"]): str(c.get("name", "?"))
+                for c in user.get("campus") or [] if c.get("id") is not None}
+    for cu in user.get("campus_users") or []:
+        cid = cu.get("campus_id")
+        if cu.get("is_primary") and cid is not None:
+            return int(cid), campuses.get(int(cid), "your campus")
+    if campuses:
+        cid = next(iter(campuses))
+        return cid, campuses[cid]
+    return None
+
+
+def core_cursus(user: dict[str, Any]) -> dict[str, Any] | None:
+    for cu in user.get("cursus_users") or []:
+        if cu.get("cursus_id") == CORE_CURSUS_ID or \
+                (cu.get("cursus") or {}).get("id") == CORE_CURSUS_ID:
+            return dict(cu)
+    return None
+
+
+def milestone_reached(quests: list[dict[str, Any]]) -> int | None:
+    """Highest Common Core rank (milestone) validated, from quests_users."""
+    best: int | None = None
+    for qu in quests:
+        match = RANK_RE.search(str((qu.get("quest") or {}).get("slug", "")))
+        if match and qu.get("validated_at"):
+            rank = int(match.group(1))
+            best = rank if best is None else max(best, rank)
+    return best
+
+
+def format_stats(user: dict[str, Any], quests: list[dict[str, Any]],
+                 now: datetime, tz: tzinfo) -> str:
+    login = user.get("login", "?")
+    lines = [f"Stats for {login}"]
+    cu = core_cursus(user)
+    if cu is None:
+        lines.append("Not in the Common Core (42cursus) yet.")
+    else:
+        level = float(cu.get("level") or 0)
+        lines.append(f"Level: {level:.2f}")
+        if cu.get("grade"):
+            lines.append(f"Grade: {cu['grade']}")
+        begin = parse_time(cu.get("begin_at"))
+        if begin:
+            weeks = max(0, (now - begin).days // 7)
+            lines.append(f"In the Common Core since {begin.astimezone(tz):%d %b %Y}"
+                         f" ({weeks} weeks)")
+        rank = milestone_reached(quests)
+        if rank is None:
+            lines.append("Milestone: none validated yet")
+        else:
+            lines.append(f"Milestone: rank {rank:02d} validated")
+        deadline = parse_time(cu.get("blackholed_at"))
+        if deadline:
+            days = (deadline - now).days
+            left = f"{days} days left" if days >= 0 else "passed"
+            lines.append(f"Deadline (blackhole): "
+                         f"{deadline.astimezone(tz):%d %b %Y} ({left})")
+        else:
+            lines.append("Deadline (blackhole): none set")
+    lines.append(f"Eval points: {user.get('correction_point', 0)}")
+    lines.append(f"Wallet: {user.get('wallet', 0)} ₳")
+    return "\n".join(lines)
+
+
+def format_exams(campus: str, exams: list[dict[str, Any]], tz: tzinfo) -> str:
+    if not exams:
+        return f"No upcoming exams listed for {campus}."
+    lines = [f"Upcoming exams at {campus}:"]
+    for ex in exams[:10]:
+        begin = parse_time(ex.get("begin_at"))
+        end = parse_time(ex.get("end_at"))
+        when = f"{begin.astimezone(tz):%a %d %b %H:%M}" if begin else "?"
+        if end:
+            when += f" to {end.astimezone(tz):%H:%M}"
+        line = f"{when}  {ex.get('name', 'Exam')}"
+        if ex.get("location"):
+            line += f"  at {ex['location']}"
+        if ex.get("max_people"):
+            line += f"  ({ex.get('nbr_subscribers', 0)}/{ex['max_people']} signed up)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def format_peek(campus: str, locations: list[dict[str, Any]]) -> str:
+    seats = sorted(
+        (str(loc.get("host", "?")), str((loc.get("user") or {}).get("login", "?")))
+        for loc in locations
+    )
+    if not seats:
+        return f"Nobody is logged in at {campus} right now."
+    lines = [f"{len(seats)} people logged in at {campus}:"]
+    lines += [f"{host}  {login}" for host, login in seats]
+    return "\n".join(lines)

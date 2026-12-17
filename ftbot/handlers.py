@@ -1,13 +1,16 @@
 """Telegram command handlers."""
 
+import html
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from . import format as fmt
+from . import holygraph
 from .accounts import Accounts, NotLinked
 from .config import Config
 from .intra import IntraClient, IntraError
@@ -31,6 +34,10 @@ HELP = (
     "/user [login]  profile, level, eval points, where they are\n"
     "/logtime [login] [days]  hours on campus (default 7 days)\n"
     "/projects [login]  latest projects and marks\n"
+    "/stats [login]  level, milestone, blackhole deadline\n"
+    "/holygraph [login]  Common Core checklist by circle\n"
+    "/exams  upcoming exams at your campus\n"
+    "/peek  who is logged in at your campus now\n"
     "Without a login, your own is used."
 )
 
@@ -74,9 +81,23 @@ def _private(update: Update) -> bool:
 
 
 async def _send(update: Update, text: str,
-                markup: InlineKeyboardMarkup | None = None) -> None:
+                markup: InlineKeyboardMarkup | None = None,
+                mono: bool = False) -> None:
+    """Reply, split into parts if long. mono: show as a code block."""
     if update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=markup)
+        parts = fmt.split_message(text, 3800 if mono else fmt.TELEGRAM_LIMIT)
+        for n, part in enumerate(parts):
+            last = n == len(parts) - 1
+            if mono:
+                await update.effective_message.reply_text(
+                    f"<pre>{html.escape(part)}</pre>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=markup if last else None,
+                )
+            else:
+                await update.effective_message.reply_text(
+                    part, reply_markup=markup if last else None
+                )
 
 
 async def _account(update: Update, context: Ctx) -> Account | None:
@@ -378,3 +399,61 @@ async def projects_cmd(update: Update, context: Ctx) -> None:
         return
     projects = await _intra(context).projects(login_arg)
     await _send(update, fmt.format_projects(login_arg, projects))
+
+
+@guarded
+async def stats_cmd(update: Update, context: Ctx) -> None:
+    login_arg = await _login_for(update, context)
+    if not login_arg or not fmt.valid_login(login_arg):
+        await _send(update, "Give a valid 42 login, e.g. /stats gab-lee")
+        return
+    intra = _intra(context)
+    user = await intra.user(login_arg)
+    quests = await intra.quests(int(user["id"]))
+    await _send(update, fmt.format_stats(user, quests,
+                                         datetime.now(timezone.utc),
+                                         _config(context).timezone))
+
+
+@guarded
+async def holygraph_cmd(update: Update, context: Ctx) -> None:
+    login_arg = await _login_for(update, context)
+    if not login_arg or not fmt.valid_login(login_arg):
+        await _send(update, "Give a valid 42 login, e.g. /holygraph gab-lee")
+        return
+    intra = _intra(context)
+    user = await intra.user(login_arg)
+    quests = await intra.quests(int(user["id"]))
+    await _send(update, holygraph.format_holygraph(user, quests), mono=True)
+
+
+async def _campus(update: Update, context: Ctx) -> tuple[int, str] | None:
+    """The campus of the signed-in person (or DEFAULT_LOGIN)."""
+    acc = await _account(update, context)
+    login_arg = acc.login if acc else _config(context).default_login
+    if not login_arg:
+        await _send(update, NOT_LINKED)
+        return None
+    campus = fmt.primary_campus(await _intra(context).user(login_arg))
+    if campus is None:
+        await _send(update, f"No campus found for {login_arg}.")
+    return campus
+
+
+@guarded
+async def exams_cmd(update: Update, context: Ctx) -> None:
+    campus = await _campus(update, context)
+    if campus is None:
+        return
+    exams = await _intra(context).campus_exams(campus[0])
+    await _send(update, fmt.format_exams(campus[1], exams,
+                                         _config(context).timezone))
+
+
+@guarded
+async def peek_cmd(update: Update, context: Ctx) -> None:
+    campus = await _campus(update, context)
+    if campus is None:
+        return
+    locations = await _intra(context).campus_locations(campus[0])
+    await _send(update, fmt.format_peek(campus[1], locations))

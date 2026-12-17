@@ -86,3 +86,28 @@ def test_code_exchange_and_refresh() -> None:
     assert seen[0]["grant_type"] == "authorization_code"
     assert seen[0]["redirect_uri"] == "https://x/oauth/callback"
     assert seen[1]["refresh_token"] == "r1"
+
+
+def test_campus_locations_pages_and_cache() -> None:
+    pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth/token":
+            return httpx.Response(200, json={"access_token": "abc"})
+        assert request.url.path == "/v2/campus/64/locations"
+        assert request.url.params["filter[active]"] == "true"
+        page = request.url.params["page[number]"]
+        pages.append(page)
+        count = 100 if page == "1" else 3
+        return httpx.Response(200, json=[{"host": f"h{n}"}
+                                         for n in range(count)])
+
+    async def run() -> None:
+        client = _client(handler)
+        first = await client.campus_locations(64)
+        second = await client.campus_locations(64)
+        await client.close()
+        assert len(first) == len(second) == 103
+
+    asyncio.run(run())
+    assert pages == ["1", "2"]

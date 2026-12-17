@@ -16,6 +16,10 @@ Telegram.
 | `/user [login]` | Name, campus, where they are logged in, level, eval points, wallet |
 | `/logtime [login] [days]` | Hours on campus over the last N days (default 7, max 90) |
 | `/projects [login]` | Latest 20 projects with status and marks |
+| `/stats [login]` | Common Core level, grade, milestone (highest rank validated), blackhole deadline with days left, eval points, wallet |
+| `/holygraph [login]` | Common Core checklist by circle, in a code block (see below) |
+| `/exams` (or `/exam_schedule`) | Upcoming exams at your campus, with sign-up counts |
+| `/peek` | Everyone logged in at your campus right now, by seat |
 | `/logout` | Deletes your stored 42 tokens |
 
 Without a login, the look-up commands use your own.
@@ -26,6 +30,54 @@ Without a login, the look-up commands use your own.
   public 42 API endpoint for that was found, so the bot leaves booking to the
   intra. It can open and close your own evaluator slots instead.
 - Other people's upcoming evaluations stay hidden by the intra.
+
+## What the look-up commands read from the 42 API
+
+All of these use the bot's own app token, so they work for any login.
+
+| Command | 42 API call | Cached for |
+|---|---|---|
+| `/stats` | `GET /v2/users/:login` (`cursus_users` for cursus 21) and `GET /v2/users/:id/quests_users` (`common-core-rank-NN` quests) | 2 min, quests 10 min |
+| `/holygraph` | The same two calls: `projects_users` for the checklist, quests for the circle ticks | 2 min, quests 10 min |
+| `/exams` | `GET /v2/campus/:id/exams?filter[future]=true` | 10 min |
+| `/peek` | `GET /v2/campus/:id/locations?filter[active]=true`, up to 600 people | 1 min |
+
+The campus is your primary campus on the intra (the signed-in account, or
+`DEFAULT_LOGIN`).
+
+Limits:
+
+- **Pace is not in the public API.** The intra's pace page (milestone
+  deadlines on your chosen pace) is not exposed. `/stats` shows the API's
+  `blackholed_at` date instead. On the newer milestone system that date may
+  not match the deadline the intra shows, so check the intra if they differ.
+- **The holy graph circles are kept by hand** in `ftbot/holygraph.py`,
+  because the API does not say which circle a project is in. There are two
+  lists: 42next (the Common Core with Python modules, read from a public copy
+  of the intra holy graph) and the classic Common Core. The bot picks 42next
+  when you have validated the `42next` quest or have any Python module.
+  A circle is ticked when the intra has validated its `common-core-rank-NN`
+  quest, or when every project listed for it is validated. Projects that are
+  not in the lists show under "Other Common Core projects". Campuses can
+  differ, so edit the lists if yours does.
+
+Example `/holygraph`:
+
+```
+[x] Circle 0
+  - [x] Libft 125
+[x] Circle 1
+  - [x] ft_printf 100
+  - [x] get_next_line 110
+  - [x] push_swap 84
+[ ] Circle 2
+  - [ ] Born2beroot
+  - [x] Python Module 00 100
+  - [~] Python Module 03
+  - [ ] Python Module 05 / Python Module 05 bis
+...
+[x] done  [~] in progress  [!] failed  [ ] not started
+```
 
 ## How it fits together
 

@@ -30,6 +30,10 @@ COMMANDS = [
     ("user", "Profile, level, eval points"),
     ("logtime", "Hours on campus"),
     ("projects", "Latest projects and marks"),
+    ("stats", "Level, milestone, blackhole deadline"),
+    ("holygraph", "Common Core checklist by circle"),
+    ("exams", "Upcoming exams at your campus"),
+    ("peek", "Who is logged in at your campus"),
     ("logout", "Forget your 42 account"),
     ("help", "List commands"),
 ]
@@ -49,6 +53,9 @@ def build_app(config: Config, accounts: Accounts,
         ("closeslot", handlers.closeslot_cmd), ("user", handlers.user_cmd),
         ("me", handlers.user_cmd), ("logtime", handlers.logtime_cmd),
         ("projects", handlers.projects_cmd),
+        ("stats", handlers.stats_cmd), ("holygraph", handlers.holygraph_cmd),
+        ("exams", handlers.exams_cmd), ("exam_schedule", handlers.exams_cmd),
+        ("peek", handlers.peek_cmd),
     ]:
         app.add_handler(CommandHandler(name, func))
     app.add_handler(CallbackQueryHandler(handlers.button))

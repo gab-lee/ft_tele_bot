@@ -99,3 +99,69 @@ def test_catchup_text() -> None:
     assert "No evaluation messages" in format_catchup([], 7, SG)
     text = format_catchup([(NOW.timestamp(), "Evaluation in 20 min:\nX")], 7, SG)
     assert "[Sun 20 Dec 14:00] Evaluation in 20 min: X" in text
+
+
+def test_split_message_keeps_lines_whole() -> None:
+    text = "\n".join(f"line {n:03d}" for n in range(1000))
+    parts = fmt.split_message(text, limit=100)
+    assert all(len(p) <= 100 for p in parts)
+    assert "\n".join(parts) == text
+    assert fmt.split_message("") == [""]
+
+
+def _sg_user() -> dict[str, Any]:
+    return {
+        "login": "gab-lee", "id": 7, "correction_point": 4, "wallet": 10,
+        "campus": [{"id": 64, "name": "Singapore"}],
+        "campus_users": [{"campus_id": 64, "is_primary": True}],
+        "cursus_users": [
+            {"cursus_id": 9, "level": 8.5, "cursus": {"id": 9}},
+            {"cursus_id": 21, "level": 3.42, "grade": "Learner",
+             "begin_at": "2026-09-01T01:00:00.000Z",
+             "blackholed_at": "2027-01-10T01:00:00.000Z",
+             "cursus": {"id": 21}},
+        ],
+        "projects_users": [
+            {"status": "finished", "validated?": True, "final_mark": 125,
+             "marked_at": "2026-10-01T00:00:00Z", "cursus_ids": [21],
+             "project": {"name": "Libft", "parent_id": None}},
+            {"status": "in_progress", "cursus_ids": [21],
+             "project": {"name": "ft_printf", "parent_id": None}},
+            {"status": "finished", "validated?": False, "final_mark": 0,
+             "cursus_ids": [21], "project": {"name": "get_next_line"}},
+            {"status": "finished", "validated?": True, "final_mark": 100,
+             "cursus_ids": [9], "project": {"name": "C Piscine Shell 00"}},
+        ],
+    }
+
+
+def test_primary_campus_and_stats() -> None:
+    user = _sg_user()
+    assert fmt.primary_campus(user) == (64, "Singapore")
+    quests: list[dict[str, Any]] = [
+        {"quest": {"slug": "common-core-rank-00"},
+         "validated_at": "2026-10-01T00:00:00Z"},
+        {"quest": {"slug": "common-core-rank-01"}, "validated_at": None},
+    ]
+    assert fmt.milestone_reached(quests) == 0
+    now = datetime(2026, 12, 17, 1, 0, tzinfo=timezone.utc)
+    text = fmt.format_stats(user, quests, now, SG)
+    assert "Level: 3.42" in text
+    assert "rank 00 validated" in text
+    assert "10 Jan 2027 (24 days left)" in text
+    assert "15 weeks" in text
+
+
+def test_exams_and_peek() -> None:
+    exams = [{"name": "Exam Rank 02", "begin_at": "2026-12-18T06:00:00Z",
+              "end_at": "2026-12-18T09:00:00Z", "location": "c3",
+              "max_people": 40, "nbr_subscribers": 12}]
+    text = fmt.format_exams("Singapore", exams, SG)
+    assert "Fri 18 Dec 14:00 to 17:00  Exam Rank 02  at c3  (12/40" in text
+    assert "No upcoming exams" in fmt.format_exams("Singapore", [], SG)
+    peek = fmt.format_peek("Singapore", [
+        {"host": "c2r1s2", "user": {"login": "bbb"}},
+        {"host": "c1r1s1", "user": {"login": "aaa"}},
+    ])
+    assert peek.splitlines() == ["2 people logged in at Singapore:",
+                                 "c1r1s1  aaa", "c2r1s2  bbb"]

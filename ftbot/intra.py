@@ -65,6 +65,8 @@ class IntraClient:
         self._token_expires = 0.0
         self._lock = asyncio.Lock()
         self._last_call = 0.0
+        # Short-lived cache for public look-ups, to save the shared rate limit.
+        self._cache: dict[str, tuple[float, Any]] = {}
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -135,9 +137,56 @@ class IntraClient:
             raise IntraError("The 42 API refused the token. Try again.")
         return self._check(resp)
 
+    async def cached_get(self, path: str, params: dict[str, Any] | None,
+                         ttl: float) -> Any:
+        key = path + "?" + urlencode(sorted((params or {}).items()))
+        hit = self._cache.get(key)
+        now = time.monotonic()
+        if hit and hit[0] > now:
+            return hit[1]
+        data = await self.get(path, params)
+        if len(self._cache) > 500:
+            self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
+        self._cache[key] = (now + ttl, data)
+        return data
+
     async def user(self, login: str) -> dict[str, Any]:
-        data = await self.get(f"/v2/users/{login}")
+        data = await self.cached_get(f"/v2/users/{login}", None, 120)
         return dict(data)
+
+    async def quests(self, user_id: int) -> list[dict[str, Any]]:
+        data = await self.cached_get(f"/v2/users/{user_id}/quests_users",
+                                     {"page[size]": 100}, 600)
+        return list(data)
+
+    async def campus_exams(self, campus_id: int) -> list[dict[str, Any]]:
+        data = await self.cached_get(
+            f"/v2/campus/{campus_id}/exams",
+            {"filter[future]": "true", "sort": "begin_at", "page[size]": 30},
+            600,
+        )
+        return list(data)
+
+    async def campus_locations(self, campus_id: int,
+                               max_pages: int = 6) -> list[dict[str, Any]]:
+        """Everyone logged in at a campus right now (cached for a minute)."""
+        key = f"locations:{campus_id}"
+        hit = self._cache.get(key)
+        now = time.monotonic()
+        if hit and hit[0] > now:
+            return list(hit[1])
+        found: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            data = list(await self.get(
+                f"/v2/campus/{campus_id}/locations",
+                {"filter[active]": "true", "page[size]": 100,
+                 "page[number]": page},
+            ))
+            found += data
+            if len(data) < 100:
+                break
+        self._cache[key] = (time.monotonic() + 60, found)
+        return found
 
     async def locations_stats(
         self, login: str, begin_at: str, end_at: str
