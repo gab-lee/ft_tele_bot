@@ -10,6 +10,8 @@ from . import handlers
 from .config import ConfigError, load_config
 from .intra import IntraClient
 
+WEBHOOK_PATH = "telegram"
+
 COMMANDS = [
     ("user", "Profile, level, eval points"),
     ("logtime", "Hours on campus"),
@@ -57,8 +59,18 @@ def main() -> None:
     app.add_handler(CommandHandler("logtime", handlers.logtime_cmd))
     app.add_handler(CommandHandler("projects", handlers.projects_cmd))
     app.add_handler(CommandHandler("evals", handlers.evals_cmd))
-    # Long polling: no domain, HTTPS or open port needed.
-    app.run_polling()
+    if config.webhook_base_url:
+        # Webhook: Telegram calls us, which also wakes a sleeping free host.
+        app.run_webhook(
+            listen="0.0.0.0",
+            port=config.port,
+            url_path=WEBHOOK_PATH,
+            webhook_url=f"{config.webhook_base_url}/{WEBHOOK_PATH}",
+            secret_token=config.webhook_secret,
+        )
+    else:
+        # Long polling: no domain, HTTPS or open port needed.
+        app.run_polling()
 
 
 if __name__ == "__main__":

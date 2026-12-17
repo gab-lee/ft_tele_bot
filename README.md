@@ -1,6 +1,6 @@
-# ft-telegram-bot
+# ft_tele_bot
 
-A private Telegram bot for checking your 42 intra from your phone.
+A personal Telegram bot for checking your 42 intra from your phone.
 
 | Command | What it shows |
 |---|---|
@@ -12,7 +12,13 @@ A private Telegram bot for checking your 42 intra from your phone.
 Leave out the login to use your own (`FT_DEFAULT_LOGIN`). Only Telegram ids in
 `ALLOWED_USER_IDS` get answers; anyone else is told their id and nothing more.
 
-The bot uses long polling, so the server needs no domain, HTTPS or open port.
+It runs in one of two modes:
+
+- **Webhook** (free hosts that sleep, such as Render): Telegram calls the bot's
+  URL, which also wakes it. Used when `WEBHOOK_URL` or Render's
+  `RENDER_EXTERNAL_URL` is set.
+- **Long polling** (any always-on machine): the bot asks Telegram for messages,
+  so it needs no domain, HTTPS or open port. Used otherwise.
 
 ## Secrets
 
@@ -25,6 +31,7 @@ All secrets live in a `.env` file on the machine that runs the bot. `.env` is in
 | `FT_CLIENT_ID`, `FT_CLIENT_SECRET` | Your 42 API app (see below) |
 | `ALLOWED_USER_IDS` | Your numeric Telegram id, from @userinfobot |
 | `FT_DEFAULT_LOGIN` | Your 42 login |
+| `WEBHOOK_SECRET` | Webhook mode only: a random string (Render generates it) |
 
 ## 1. Create the Telegram bot
 
@@ -54,22 +61,33 @@ cp .env.example .env   # then fill it in
 
 Send `/start` to your bot.
 
-## 4. Run it on a server (Ubuntu, systemd)
+## 4. Deploy free on Render (sleeps when idle)
+
+Render's free web service spins down after 15 minutes without requests and
+takes about a minute to wake. The first message after a quiet spell is slow;
+if it gets no answer, send it again.
+
+1. Sign in to Render with GitHub and choose **New > Blueprint**.
+2. Pick the `gab-lee/ft_tele_bot` repo. Render reads `render.yaml`
+   (free plan, Singapore, Python, `WEBHOOK_SECRET` generated for you).
+3. Fill in `TELEGRAM_BOT_TOKEN`, `FT_CLIENT_ID`, `FT_CLIENT_SECRET`,
+   `ALLOWED_USER_IDS` and `FT_DEFAULT_LOGIN` in Render's form. They stay in
+   Render, not in the repo.
+4. Deploy. On start the bot registers its own webhook with Telegram at
+   `https://<service>.onrender.com/telegram`.
+5. Send `/start` to the bot.
+
+Every push to `main` redeploys.
+
+## 5. Or run it on an always-on server (Ubuntu, systemd)
+
+Leave `WEBHOOK_URL` empty so it uses long polling.
 
 ```bash
 # on the server, as root
 apt update && apt install -y python3-venv git
 useradd --system --create-home --home-dir /opt/ft-telegram-bot ftbot
-sudo -u ftbot git clone git@github.com:gab-lee/ft-telegram-bot.git /opt/ft-telegram-bot/app
-```
-
-The repo is private, so give the server a read-only deploy key first: run
-`ssh-keygen -t ed25519` on the server, then add the `.pub` file under the repo's
-Settings > Deploy keys (leave "Allow write access" off).
-
-Then:
-
-```bash
+sudo -u ftbot git clone https://github.com/gab-lee/ft_tele_bot.git /opt/ft-telegram-bot/app
 cd /opt/ft-telegram-bot/app
 sudo -u ftbot python3 -m venv .venv
 sudo -u ftbot .venv/bin/pip install -r requirements.txt
