@@ -47,3 +47,22 @@ def test_ssl_added_for_hosted_databases() -> None:
     assert with_ssl(url).endswith("?sslmode=require")
     assert with_ssl(url + "?sslmode=disable").endswith("sslmode=disable")
     assert with_ssl("postgresql://u:p@localhost/db") == "postgresql://u:p@localhost/db"
+
+
+def test_sent_history_kept_encrypted(tmp_path: Path) -> None:
+    path = str(tmp_path / "db.sqlite3")
+
+    async def run() -> None:
+        store = Store(Box("one secret key value"), None, sqlite_path=path)
+        await store.init()
+        await store.save(_account())
+        await store.add_sent(7, "new:1", "New evaluation booked")
+        await store.add_sent(7, "new:1", "duplicate ignored")
+        history = await store.sent_since(7, 0)
+        assert [text for _, text in history] == ["New evaluation booked"]
+        assert await store.sent_since(7, history[0][0] + 1) == []
+        await store.delete(7)
+        assert await store.sent_since(7, 0) == []
+
+    asyncio.run(run())
+    assert b"New evaluation booked" not in Path(path).read_bytes()

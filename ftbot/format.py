@@ -221,3 +221,17 @@ def format_windows(windows: list[Window], tz: tzinfo) -> str:
         lines.append(line)
     lines.append("Close one with /closeslot <number>.")
     return "\n".join(lines)
+
+
+def format_catchup(history: list[tuple[float, str]], days: int,
+                   tz: tzinfo) -> str:
+    if not history:
+        return f"No evaluation messages in the last {days} days."
+    lines = [f"Evaluation messages from the last {days} days:"]
+    for created, text in history[-30:]:
+        sent = datetime.fromtimestamp(created, tz)
+        body = text.replace("\n", " ")
+        lines.append(f"[{sent:%a %d %b %H:%M}] {body}")
+    if len(history) > 30:
+        lines.append(f"Showing the latest 30 of {len(history)}.")
+    return "\n".join(lines)

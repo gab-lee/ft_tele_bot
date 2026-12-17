@@ -9,6 +9,7 @@ Telegram.
 | `/start`, `/login` | Sends a "Sign in with 42" button. After sign-in the bot knows your login. |
 | `/evals` | Your upcoming evaluations, as evaluator and as evaluated |
 | `/notify on` / `off` | Messages when an evaluation is booked, and a reminder before it starts (on by default) |
+| `/catchup [days]` | The evaluation messages the bot sent you, oldest first (default 7 days, up to 30) |
 | `/slots` | Your open evaluation slots |
 | `/openslot 2026-12-20 14:00 60` | Opens an evaluation slot (date, start time, minutes in steps of 15), after a confirm button |
 | `/closeslot 1` | Closes slot number 1 from `/slots`, after a confirm button. Booked parts stay. |
@@ -49,6 +50,51 @@ Telegram ──webhook──▶ Render (free web service) ──▶ 42 API
   signed-in person's upcoming evaluations. Render's free service sleeps after
   15 minutes without requests, and a sleeping service checks nothing, so a
   free pinger keeps it awake (step 6).
+
+## Database schema
+
+The bot creates these three tables on start (`CREATE TABLE IF NOT EXISTS`), in
+Postgres when `DATABASE_URL` is set and in `ftbot.sqlite3` otherwise. Columns
+marked encrypted hold Fernet ciphertext made with `SECRET_KEY`, so the
+database alone does not reveal them.
+
+### `users`: one row per signed-in Telegram user
+
+| Column | Type | Meaning |
+|---|---|---|
+| `telegram_id` | BIGINT, primary key | Telegram user id (also the private chat id) |
+| `intra_id` | BIGINT | 42 user id, from `/v2/me` |
+| `login` | TEXT | 42 login, from `/v2/me` |
+| `access_token` | TEXT, encrypted | 42 access token (lasts 2 hours) |
+| `refresh_token` | TEXT, encrypted | 42 refresh token (replaced on every refresh) |
+| `expires_at` | DOUBLE PRECISION | When the access token runs out (Unix time) |
+| `notify` | BOOLEAN | Evaluation messages on or off (`/notify`) |
+| `synced` | BOOLEAN | False until the first check, which records existing evaluations without messaging |
+| `updated_at` | DOUBLE PRECISION | Last write (Unix time) |
+
+### `seen`: which evaluation events were already handled
+
+| Column | Type | Meaning |
+|---|---|---|
+| `telegram_id` | BIGINT | Whose event |
+| `key` | TEXT | `new:<scale team id>` or `remind:<scale team id>` |
+| `created_at` | DOUBLE PRECISION | When it was recorded (Unix time) |
+
+Primary key: (`telegram_id`, `key`). This stops the same message going out twice.
+
+### `sent`: messages the bot sent, for `/catchup`
+
+| Column | Type | Meaning |
+|---|---|---|
+| `telegram_id` | BIGINT | Who got it |
+| `key` | TEXT | Same keys as `seen` |
+| `text` | TEXT, encrypted | The message as sent |
+| `created_at` | DOUBLE PRECISION | When it was sent (Unix time) |
+
+Primary key: (`telegram_id`, `key`).
+
+Rows in `seen` and `sent` older than 30 days are deleted once a day. `/logout`
+deletes the person's rows in all three tables.
 
 ## Secrets
 
@@ -99,8 +145,8 @@ in `.gitignore`. Never commit them and never paste them into a chat.
 3. Replace `[YOUR-PASSWORD]` with your database password. If you do not have
    it, use **Reset database password** in the same dialog. If the password has
    characters like `@`, `/` or `#`, percent-encode them.
-4. Paste the full string into Render as `DATABASE_URL`. The bot creates its two
-   tables (`users`, `seen`) on start.
+4. Paste the full string into Render as `DATABASE_URL`. The bot creates its
+   tables (see Database schema) on start.
 
 Supabase pauses free projects after a week without activity. The bot touches
 the database whenever tokens are refreshed and at least once a day, so it does

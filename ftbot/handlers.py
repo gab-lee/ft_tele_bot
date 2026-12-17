@@ -22,6 +22,7 @@ HELP = (
     "/logout  forget your 42 account\n"
     "/evals  your upcoming evaluations\n"
     "/notify on|off  messages for new evaluations and reminders\n"
+    "/catchup [days]  messages I sent you (default 7 days, up to 30)\n"
     "/slots  your open evaluation slots\n"
     "/openslot 2026-12-20 14:00 60  open a slot (date, time, minutes)\n"
     "/closeslot 1  close slot number 1 from /slots\n"
@@ -190,6 +191,21 @@ async def notify_cmd(update: Update, context: Ctx) -> None:
     state = "on" if acc.notify else "off"
     await _send(update, f"Evaluation messages are {state}. "
                 "Use /notify on or /notify off to change.")
+
+
+@guarded
+async def catchup_cmd(update: Update, context: Ctx) -> None:
+    acc = await _accounts(context).get(_uid(update) or 0)
+    days = 7
+    args = context.args or []
+    if args and args[0].isdigit():
+        days = max(1, min(int(args[0]), 30))
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    history = await _accounts(context).store.sent_since(
+        acc.telegram_id, since.timestamp()
+    )
+    await _send(update, fmt.format_catchup(history, days,
+                                           _config(context).timezone))
 
 
 @guarded

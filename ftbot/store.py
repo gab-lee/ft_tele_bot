@@ -37,6 +37,13 @@ SCHEMA = [
         created_at DOUBLE PRECISION NOT NULL,
         PRIMARY KEY (telegram_id, key)
     )""",
+    """CREATE TABLE IF NOT EXISTS sent (
+        telegram_id BIGINT NOT NULL,
+        key TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at DOUBLE PRECISION NOT NULL,
+        PRIMARY KEY (telegram_id, key)
+    )""",
 ]
 
 COLUMNS = ("telegram_id, intra_id, login, access_token, refresh_token, "
@@ -160,6 +167,8 @@ class Store:
                         (telegram_id,))
         await self._run("DELETE FROM seen WHERE telegram_id = ?",
                         (telegram_id,))
+        await self._run("DELETE FROM sent WHERE telegram_id = ?",
+                        (telegram_id,))
         self._accounts.pop(telegram_id, None)
         self._seen.pop(telegram_id, None)
 
@@ -183,6 +192,30 @@ class Store:
         )
         self._seen.setdefault(telegram_id, set()).update(keys)
 
+    # ---- history of sent messages (for /catchup) -------------------
+
+    async def add_sent(self, telegram_id: int, key: str, text: str) -> None:
+        await self._run(
+            "INSERT INTO sent (telegram_id, key, text, created_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            (telegram_id, key, self._box.encrypt(text), time.time()),
+        )
+
+    async def sent_since(self, telegram_id: int,
+                         since: float) -> list[tuple[float, str]]:
+        rows = await self._run(
+            "SELECT created_at, text FROM sent WHERE telegram_id = ? "
+            "AND created_at >= ? ORDER BY created_at",
+            (telegram_id, since), fetch=True,
+        )
+        out = []
+        for created, text in rows:
+            try:
+                out.append((float(created), self._box.decrypt(str(text))))
+            except DecryptError:
+                continue
+        return out
+
     async def prune_seen(self, older_than_days: int = 30) -> None:
         """Daily clean-up. It always queries the database, which also counts
         as activity for free plans that pause idle projects (Supabase pauses
@@ -192,6 +225,7 @@ class Store:
             "SELECT telegram_id, key FROM seen WHERE created_at < ?",
             (cutoff,), fetch=True,
         )
+        await self._run("DELETE FROM sent WHERE created_at < ?", (cutoff,))
         if not old:
             return
         await self._run("DELETE FROM seen WHERE created_at < ?", (cutoff,))

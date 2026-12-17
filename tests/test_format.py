@@ -92,3 +92,10 @@ def test_slot_chunks_merge_into_windows() -> None:
     assert windows[0].free_ids == (1, 3) and windows[0].booked == 1
     assert windows[0].end == NOW + timedelta(minutes=45)
     assert windows[1].free_ids == (4,)
+
+
+def test_catchup_text() -> None:
+    from ftbot.format import format_catchup
+    assert "No evaluation messages" in format_catchup([], 7, SG)
+    text = format_catchup([(NOW.timestamp(), "Evaluation in 20 min:\nX")], 7, SG)
+    assert "[Sun 20 Dec 14:00] Evaluation in 20 min: X" in text

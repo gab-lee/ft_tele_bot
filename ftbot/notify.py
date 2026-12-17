@@ -20,6 +20,7 @@ from .intra import IntraError
 log = logging.getLogger(__name__)
 
 PRUNE_EVERY = 24 * 3600
+KEEP_DAYS = 30
 
 
 async def check_all(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -49,9 +50,11 @@ async def check_all(context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         sent: list[str] = []
         for note in notes:
-            if note.text is None or await _tell(context, acc.telegram_id,
-                                                note.text):
+            if note.text is None:
                 sent.append(note.key)
+            elif await _tell(context, acc.telegram_id, note.text):
+                sent.append(note.key)
+                await store.add_sent(acc.telegram_id, note.key, note.text)
         await store.mark_seen(acc.telegram_id, sent)
         if not acc.synced:
             fresh = await store.get(acc.telegram_id)
@@ -62,7 +65,7 @@ async def check_all(context: ContextTypes.DEFAULT_TYPE) -> None:
     last = float(context.bot_data.get("last_prune", 0.0))
     if time.time() - last > PRUNE_EVERY:
         context.bot_data["last_prune"] = time.time()
-        await store.prune_seen()
+        await store.prune_seen(KEEP_DAYS)
 
 
 async def _tell(context: ContextTypes.DEFAULT_TYPE, chat_id: int,
