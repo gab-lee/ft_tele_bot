@@ -1,6 +1,8 @@
 """Read settings from environment variables (or a local .env file)."""
 
+import hashlib
 import os
+import re
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
@@ -29,6 +31,20 @@ def _required(name: str) -> str:
     if not value:
         raise ConfigError(f"Missing environment variable {name}")
     return value
+
+
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
+
+
+def telegram_secret(raw: str) -> str:
+    """Telegram allows only A-Z, a-z, 0-9, _ and - (1 to 256 chars).
+
+    Render's generated values are base64 (with + / =), so anything else is
+    hashed into a 64-character hex string that Telegram accepts.
+    """
+    if _TOKEN_RE.match(raw):
+        return raw
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def _parse_ids(raw: str) -> frozenset[int]:
@@ -61,6 +77,6 @@ def load_config() -> Config:
         allowed_user_ids=allowed,
         default_login=default_login,
         webhook_base_url=base_url.rstrip("/") if base_url else None,
-        webhook_secret=secret,
+        webhook_secret=telegram_secret(secret) if secret else None,
         port=int(os.environ.get("PORT", "8080")),
     )
