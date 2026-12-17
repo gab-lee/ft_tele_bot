@@ -30,7 +30,7 @@ def test_next_graph_checklist() -> None:
                "validated_at": "2026-10-01T00:00:00Z"}]
     lines = holygraph.build_lines(_user(), quests)
     text = "\n".join(lines)
-    assert lines[0] == "Holy graph for gab-lee (42next)"
+    assert lines[0] == "===Holygraph gab-lee (42next)"
     assert "[x] Circle 0\n  - [x] Libft 125" in text
     # circle 1: every project validated, quest not yet recorded
     assert "[x] Circle 1\n  - [x] ft_printf 100" in text

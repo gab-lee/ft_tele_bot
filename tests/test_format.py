@@ -18,7 +18,7 @@ def test_logtime_total() -> None:
     stats = {"2026-12-15": "02:00:00", "2026-12-16": "01:30:00"}
     text = fmt.format_logtime("someone", stats, 7)
     assert "3h 30m" in text
-    assert text.splitlines()[1].startswith("2026-12-16")
+    assert text.splitlines()[2].startswith("2026-12-16")
 
 
 def test_projects_marks() -> None:
@@ -28,8 +28,8 @@ def test_projects_marks() -> None:
         {"project": {"name": "push_swap"}, "status": "in_progress"},
     ]
     text = fmt.format_projects("someone", projects)
-    assert "ft_printf: 100 (passed)" in text
-    assert "push_swap: in progress" in text
+    assert "ft_printf  100 (passed)" in text
+    assert "push_swap  in progress" in text
 
 
 def test_evals_hidden_corrector() -> None:
@@ -98,7 +98,7 @@ def test_catchup_text() -> None:
     from ftbot.format import format_catchup
     assert "No evaluation messages" in format_catchup([], 7, SG)
     text = format_catchup([(NOW.timestamp(), "Evaluation in 20 min:\nX")], 7, SG)
-    assert "[Sun 20 Dec 14:00] Evaluation in 20 min: X" in text
+    assert "Sun 20 Dec 14:00  Evaluation in 20 min: X" in text
 
 
 def test_split_message_keeps_lines_whole() -> None:
@@ -146,9 +146,9 @@ def test_primary_campus_and_stats() -> None:
     assert fmt.milestone_reached(quests) == 0
     now = datetime(2026, 12, 17, 1, 0, tzinfo=timezone.utc)
     text = fmt.format_stats(user, quests, now, SG)
-    assert "Level: 3.42" in text
+    assert text.splitlines()[:2] == ["===Stats gab-lee", "Level        3.42"]
     assert "rank 00 validated" in text
-    assert "10 Jan 2027 (24 days left)" in text
+    assert "Blackhole    10 Jan 2027 (24 days left)" in text
     assert "15 weeks" in text
 
 
@@ -157,14 +157,20 @@ def test_exams_and_peek() -> None:
               "end_at": "2026-12-18T09:00:00Z", "location": "c3",
               "max_people": 40, "nbr_subscribers": 12}]
     text = fmt.format_exams("Singapore", exams, SG)
-    assert "Fri 18 Dec 14:00 to 17:00  Exam Rank 02  at c3  (12/40" in text
+    assert "Fri 18 Dec 14:00-17:00  Exam Rank 02, c3, 12/40 signed up" in text
     assert "No upcoming exams" in fmt.format_exams("Singapore", [], SG)
     many = fmt.format_exams("Singapore", exams * 6, SG)
-    assert many.splitlines()[0] == "Next 4 exams at Singapore:"
+    assert many.splitlines()[0] == "===Exams Singapore (next 4)"
     assert len(many.splitlines()) == 5
     peek = fmt.format_peek("Singapore", [
         {"host": "c2r1s2", "user": {"login": "bbb"}},
         {"host": "c1r1s1", "user": {"login": "aaa"}},
     ])
-    assert peek.splitlines() == ["2 people logged in at Singapore:",
+    assert peek.splitlines() == ["===Peek Singapore (2 online)",
                                  "c1r1s1  aaa", "c2r1s2  bbb"]
+
+
+def test_block_aligns_labels() -> None:
+    text = fmt.block("Stats x", [("Level", "1.00"), ("Eval points", "3")])
+    assert text.splitlines() == ["===Stats x", "Level        1.00",
+                                 "Eval points  3"]

@@ -27,28 +27,37 @@ def hms(seconds: int) -> str:
     return f"{hours}h {rest // 60:02d}m"
 
 
+def block(title: str, rows: list[tuple[str, str]],
+          notes: list[str] | None = None) -> str:
+    """printf-style block: a ===Title line, then aligned label/value rows."""
+    lines = [f"==={title}"]
+    width = max((len(label) for label, _ in rows), default=0)
+    lines += [f"{label:<{width}}  {value}".rstrip() for label, value in rows]
+    if notes:
+        lines += [""] + notes
+    return "\n".join(lines)
+
+
 def format_user(user: dict[str, Any]) -> str:
-    lines = [f"{user.get('displayname', '')} ({user.get('login', '')})"]
+    rows = [("Name", str(user.get("displayname", "")))]
     campus = user.get("campus") or []
     if campus:
-        lines.append(f"Campus: {campus[0].get('name', '?')}")
-    location = user.get("location")
-    lines.append(f"Now at: {location}" if location else "Not logged in")
+        rows.append(("Campus", str(campus[0].get("name", "?"))))
+    rows.append(("Location", str(user.get("location") or "not logged in")))
     for cu in user.get("cursus_users") or []:
         cursus = (cu.get("cursus") or {}).get("name", "?")
-        level = cu.get("level", 0)
-        lines.append(f"{cursus}: level {level:.2f}")
-    lines.append(f"Eval points: {user.get('correction_point', 0)}")
-    lines.append(f"Wallet: {user.get('wallet', 0)} ₳")
-    return "\n".join(lines)
+        rows.append((str(cursus), f"level {float(cu.get('level') or 0):.2f}"))
+    rows.append(("Eval points", str(user.get("correction_point", 0))))
+    rows.append(("Wallet", f"{user.get('wallet', 0)} ₳"))
+    return block(f"User {user.get('login', '')}", rows)
 
 
 def format_logtime(login: str, stats: dict[str, str], days: int) -> str:
     total = sum(duration_to_seconds(v) for v in stats.values())
-    lines = [f"Logtime for {login}, last {days} days: {hms(total)}"]
+    rows = [("Total", hms(total))]
     for day in sorted(stats, reverse=True)[:14]:
-        lines.append(f"{day}  {hms(duration_to_seconds(stats[day]))}")
-    return "\n".join(lines)
+        rows.append((day, hms(duration_to_seconds(stats[day]))))
+    return block(f"Logtime {login} ({days} days)", rows)
 
 
 STATUS_LABELS = {
@@ -62,18 +71,18 @@ STATUS_LABELS = {
 
 def format_projects(login: str, projects: list[dict[str, Any]]) -> str:
     if not projects:
-        return f"No projects found for {login}."
-    lines = [f"Projects for {login} (latest first):"]
+        return block(f"Projects {login}", [], ["No projects found."])
+    rows = []
     for pu in projects[:20]:
-        name = (pu.get("project") or {}).get("name", "?")
+        name = str((pu.get("project") or {}).get("name", "?"))
         status = STATUS_LABELS.get(pu.get("status", ""), pu.get("status", ""))
         mark = pu.get("final_mark")
         if pu.get("status") == "finished" and mark is not None:
             ok = "passed" if pu.get("validated?") else "failed"
-            lines.append(f"{name}: {mark} ({ok})")
+            rows.append((name, f"{mark} ({ok})"))
         else:
-            lines.append(f"{name}: {status}")
-    return "\n".join(lines)
+            rows.append((name, str(status)))
+    return block(f"Projects {login} (latest first)", rows)
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -91,8 +100,8 @@ def _when(value: str | None, tz: tzinfo | None = None) -> str:
 
 def format_evals(login: str, evals: list[dict[str, Any]]) -> str:
     if not evals:
-        return f"No upcoming evaluations visible for {login}."
-    lines = [f"Upcoming evaluations for {login}:"]
+        return block(f"Evals {login}", [], ["No upcoming evaluations visible."])
+    rows = []
     for ev in evals[:10]:
         team = (ev.get("team") or {}).get("name", "?")
         corrector = ev.get("corrector")
@@ -100,8 +109,8 @@ def format_evals(login: str, evals: list[dict[str, Any]]) -> str:
             who = corrector.get("login", "?")
         else:
             who = "hidden until it starts"
-        lines.append(f"{_when(ev.get('begin_at'))}  {team}  (evaluator: {who})")
-    return "\n".join(lines)
+        rows.append((_when(ev.get("begin_at")), f"{team} (evaluator: {who})"))
+    return block(f"Evals {login}", rows)
 
 
 # ---- the signed-in person's own evaluations ------------------------------
@@ -134,10 +143,12 @@ def describe_eval(st: dict[str, Any], my_login: str, tz: tzinfo) -> str:
 def format_my_evals(login: str, evals: list[dict[str, Any]],
                     tz: tzinfo) -> str:
     if not evals:
-        return "No upcoming evaluations."
-    lines = [f"Upcoming evaluations for {login}:"]
-    lines += [describe_eval(st, login, tz) for st in evals[:15]]
-    return "\n".join(lines)
+        return block(f"Evals {login}", [], ["No upcoming evaluations."])
+    rows = []
+    for st in evals[:15]:
+        when, _, what = describe_eval(st, login, tz).partition("  ")
+        rows.append((when, what))
+    return block(f"Evals {login}", rows)
 
 
 @dataclass(frozen=True)
@@ -210,31 +221,30 @@ def slot_windows(slots: list[dict[str, Any]]) -> list[Window]:
 
 def format_windows(windows: list[Window], tz: tzinfo) -> str:
     if not windows:
-        return "You have no open evaluation slots."
-    lines = ["Your open evaluation slots:"]
+        return block("Slots", [], ["You have no open evaluation slots."])
+    rows = []
     for n, w in enumerate(windows, 1):
         begin = w.begin.astimezone(tz)
         end = w.end.astimezone(tz)
-        line = f"{n}. {begin:%a %d %b %H:%M} to {end:%H:%M}"
+        value = f"{begin:%a %d %b %H:%M} to {end:%H:%M}"
         if w.booked:
-            line += " (partly booked)"
-        lines.append(line)
-    lines.append("Close one with /closeslot <number>.")
-    return "\n".join(lines)
+            value += " (partly booked)"
+        rows.append((f"{n}.", value))
+    return block("Slots", rows, ["Close one with /closeslot <number>."])
 
 
 def format_catchup(history: list[tuple[float, str]], days: int,
                    tz: tzinfo) -> str:
+    title = f"Catchup (last {days} days)"
     if not history:
-        return f"No evaluation messages in the last {days} days."
-    lines = [f"Evaluation messages from the last {days} days:"]
+        return block(title, [], ["No evaluation messages."])
+    rows = []
     for created, text in history[-30:]:
         sent = datetime.fromtimestamp(created, tz)
-        body = text.replace("\n", " ")
-        lines.append(f"[{sent:%a %d %b %H:%M}] {body}")
-    if len(history) > 30:
-        lines.append(f"Showing the latest 30 of {len(history)}.")
-    return "\n".join(lines)
+        rows.append((f"{sent:%a %d %b %H:%M}", text.replace("\n", " ")))
+    notes = ([f"Showing the latest 30 of {len(history)}."]
+             if len(history) > 30 else None)
+    return block(title, rows, notes)
 
 
 # ---- stats, holy graph, exams, who is on campus ---------------------------
@@ -296,59 +306,57 @@ def milestone_reached(quests: list[dict[str, Any]]) -> int | None:
 def format_stats(user: dict[str, Any], quests: list[dict[str, Any]],
                  now: datetime, tz: tzinfo) -> str:
     login = user.get("login", "?")
-    lines = [f"Stats for {login}"]
     cu = core_cursus(user)
+    rows: list[tuple[str, str]] = []
+    notes = None
     if cu is None:
-        lines.append("Not in the Common Core (42cursus) yet.")
+        notes = ["Not in the Common Core (42cursus) yet."]
     else:
-        level = float(cu.get("level") or 0)
-        lines.append(f"Level: {level:.2f}")
+        rows.append(("Level", f"{float(cu.get('level') or 0):.2f}"))
         if cu.get("grade"):
-            lines.append(f"Grade: {cu['grade']}")
+            rows.append(("Grade", str(cu["grade"])))
         begin = parse_time(cu.get("begin_at"))
         if begin:
             weeks = max(0, (now - begin).days // 7)
-            lines.append(f"In the Common Core since {begin.astimezone(tz):%d %b %Y}"
-                         f" ({weeks} weeks)")
+            rows.append(("Started", f"{begin.astimezone(tz):%d %b %Y} "
+                                    f"({weeks} weeks)"))
         rank = milestone_reached(quests)
-        if rank is None:
-            lines.append("Milestone: none validated yet")
-        else:
-            lines.append(f"Milestone: rank {rank:02d} validated")
+        rows.append(("Milestone", "none validated yet" if rank is None
+                     else f"rank {rank:02d} validated"))
         deadline = parse_time(cu.get("blackholed_at"))
         if deadline:
             days = (deadline - now).days
             left = f"{days} days left" if days >= 0 else "passed"
-            lines.append(f"Deadline (blackhole): "
-                         f"{deadline.astimezone(tz):%d %b %Y} ({left})")
+            rows.append(("Blackhole", f"{deadline.astimezone(tz):%d %b %Y} "
+                                      f"({left})"))
         else:
-            lines.append("Deadline (blackhole): none set")
-    lines.append(f"Eval points: {user.get('correction_point', 0)}")
-    lines.append(f"Wallet: {user.get('wallet', 0)} ₳")
-    return "\n".join(lines)
+            rows.append(("Blackhole", "none set"))
+    rows.append(("Eval points", str(user.get("correction_point", 0))))
+    rows.append(("Wallet", f"{user.get('wallet', 0)} ₳"))
+    return block(f"Stats {login}", rows, notes)
 
 
 MAX_EXAMS = 4
 
 
 def format_exams(campus: str, exams: list[dict[str, Any]], tz: tzinfo) -> str:
+    title = f"Exams {campus}"
     if not exams:
-        return f"No upcoming exams listed for {campus}."
-    shown = exams[:MAX_EXAMS]
-    lines = [f"Next {len(shown)} exams at {campus}:"]
-    for ex in shown:
+        return block(title, [], ["No upcoming exams listed."])
+    rows = []
+    for ex in exams[:MAX_EXAMS]:
         begin = parse_time(ex.get("begin_at"))
         end = parse_time(ex.get("end_at"))
         when = f"{begin.astimezone(tz):%a %d %b %H:%M}" if begin else "?"
         if end:
-            when += f" to {end.astimezone(tz):%H:%M}"
-        line = f"{when}  {ex.get('name', 'Exam')}"
+            when += f"-{end.astimezone(tz):%H:%M}"
+        value = str(ex.get("name", "Exam"))
         if ex.get("location"):
-            line += f"  at {ex['location']}"
+            value += f", {ex['location']}"
         if ex.get("max_people"):
-            line += f"  ({ex.get('nbr_subscribers', 0)}/{ex['max_people']} signed up)"
-        lines.append(line)
-    return "\n".join(lines)
+            value += f", {ex.get('nbr_subscribers', 0)}/{ex['max_people']} signed up"
+        rows.append((when, value))
+    return block(f"{title} (next {len(rows)})", rows)
 
 
 def format_peek(campus: str, locations: list[dict[str, Any]]) -> str:
@@ -357,7 +365,5 @@ def format_peek(campus: str, locations: list[dict[str, Any]]) -> str:
         for loc in locations
     )
     if not seats:
-        return f"Nobody is logged in at {campus} right now."
-    lines = [f"{len(seats)} people logged in at {campus}:"]
-    lines += [f"{host}  {login}" for host, login in seats]
-    return "\n".join(lines)
+        return block(f"Peek {campus}", [], ["Nobody is logged in right now."])
+    return block(f"Peek {campus} ({len(seats)} online)", seats)

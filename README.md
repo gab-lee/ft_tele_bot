@@ -35,6 +35,20 @@ your own when you give none.
   intra. It can open and close your own evaluator slots instead.
 - Other people's upcoming evaluations stay hidden by the intra.
 
+Replies with data come in a code block, printf style: a `===Title` line,
+then aligned fields. For example `/stats`:
+
+```
+===Stats gab-lee
+Level        3.42
+Grade        Learner
+Started      01 Sep 2026 (15 weeks)
+Milestone    rank 01 validated
+Blackhole    10 Jan 2027 (24 days left)
+Eval points  4
+Wallet       10 ₳
+```
+
 ## What the look-up commands read from the 42 API
 
 All of these use the bot's own app token, so they work for any login.
@@ -67,6 +81,7 @@ Limits:
 Example `/holygraph`:
 
 ```
+===Holygraph gab-lee (42next)
 [x] Circle 0
   - [x] Libft 125
 [x] Circle 1

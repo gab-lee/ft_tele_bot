@@ -122,8 +122,8 @@ def build_lines(user: dict[str, Any], quests: list[dict[str, Any]]) -> list[str]
     circles = NEXT_CIRCLES if nxt else CLASSIC_CIRCLES
     quest_done = ranks_done(quests)
     used: set[int] = set()
-    lines = [f"Holy graph for {user.get('login', '?')} "
-             f"({'42next' if nxt else 'classic Common Core'})", ""]
+    lines = [f"===Holygraph {user.get('login', '?')} "
+             f"({'42next' if nxt else 'classic Common Core'})"]
     for n, items in enumerate(circles):
         rows = []
         all_done = True

@@ -201,12 +201,13 @@ async def evals_cmd(update: Update, context: Ctx) -> None:
             await _send(update, "Give a valid 42 login.")
             return
         evals = await _intra(context).upcoming_evals(login_arg)
-        await _send(update, fmt.format_evals(login_arg, evals))
+        await _send(update, fmt.format_evals(login_arg, evals), mono=True)
         return
     acc = await _accounts(context).get(_uid(update) or 0)
     evals = await _accounts(context).upcoming_evals(acc)
     await _send(update, fmt.format_my_evals(acc.login, evals,
-                                            _config(context).timezone))
+                                            _config(context).timezone),
+                mono=True)
 
 
 @guarded
@@ -233,14 +234,16 @@ async def catchup_cmd(update: Update, context: Ctx) -> None:
         acc.telegram_id, since.timestamp()
     )
     await _send(update, fmt.format_catchup(history, days,
-                                           _config(context).timezone))
+                                           _config(context).timezone),
+                mono=True)
 
 
 @guarded
 async def slots_cmd(update: Update, context: Ctx) -> None:
     acc = await _accounts(context).get(_uid(update) or 0)
     windows = fmt.slot_windows(await _accounts(context).slots(acc))
-    await _send(update, fmt.format_windows(windows, _config(context).timezone))
+    await _send(update, fmt.format_windows(windows, _config(context).timezone),
+                mono=True)
 
 
 def _confirm(yes_label: str, yes_data: str) -> InlineKeyboardMarkup:
@@ -377,7 +380,8 @@ async def user_cmd(update: Update, context: Ctx) -> None:
     if not login_arg or not fmt.valid_login(login_arg):
         await _send(update, "Give a valid 42 login, e.g. /user gab-lee")
         return
-    await _send(update, fmt.format_user(await _intra(context).user(login_arg)))
+    user = await _intra(context).user(login_arg)
+    await _send(update, fmt.format_user(user), mono=True)
 
 
 @guarded
@@ -395,7 +399,7 @@ async def logtime_cmd(update: Update, context: Ctx) -> None:
     stats = await _intra(context).locations_stats(
         login_arg, begin.date().isoformat(), end.date().isoformat()
     )
-    await _send(update, fmt.format_logtime(login_arg, stats, days))
+    await _send(update, fmt.format_logtime(login_arg, stats, days), mono=True)
 
 
 @guarded
@@ -405,7 +409,7 @@ async def projects_cmd(update: Update, context: Ctx) -> None:
         await _send(update, "Give a valid 42 login, e.g. /projects gab-lee")
         return
     projects = await _intra(context).projects(login_arg)
-    await _send(update, fmt.format_projects(login_arg, projects))
+    await _send(update, fmt.format_projects(login_arg, projects), mono=True)
 
 
 @guarded
@@ -419,7 +423,8 @@ async def stats_cmd(update: Update, context: Ctx) -> None:
     quests = await intra.quests(int(user["id"]))
     await _send(update, fmt.format_stats(user, quests,
                                          datetime.now(timezone.utc),
-                                         _config(context).timezone))
+                                         _config(context).timezone),
+                mono=True)
 
 
 @guarded
@@ -451,7 +456,8 @@ async def exams_cmd(update: Update, context: Ctx) -> None:
         return
     exams = await _intra(context).campus_exams(campus[0])
     await _send(update, fmt.format_exams(campus[1], exams,
-                                         _config(context).timezone))
+                                         _config(context).timezone),
+                mono=True)
 
 
 @guarded
@@ -460,4 +466,4 @@ async def peek_cmd(update: Update, context: Ctx) -> None:
     if campus is None:
         return
     locations = await _intra(context).campus_locations(campus[0])
-    await _send(update, fmt.format_peek(campus[1], locations))
+    await _send(update, fmt.format_peek(campus[1], locations), mono=True)
