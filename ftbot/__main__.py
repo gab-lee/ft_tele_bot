@@ -1,24 +1,100 @@
 """Entry point: python -m ftbot"""
 
+import asyncio
 import logging
 import sys
 
-from telegram import BotCommand
-from telegram.ext import Application, CommandHandler
+import uvicorn
+from telegram import BotCommand, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler
 
 from . import handlers
-from .config import ConfigError, load_config
+from .accounts import Accounts
+from .config import Config, ConfigError, load_config
 from .intra import IntraClient
+from .notify import check_all
+from .secrets import Box
+from .store import Store
+from .web import WEBHOOK_PATH, build_web
 
-WEBHOOK_PATH = "telegram"
+log = logging.getLogger("ftbot")
 
 COMMANDS = [
+    ("login", "Sign in with 42"),
+    ("evals", "Your upcoming evaluations"),
+    ("slots", "Your open evaluation slots"),
+    ("openslot", "Open an evaluation slot"),
+    ("closeslot", "Close an evaluation slot"),
+    ("notify", "Evaluation messages on or off"),
     ("user", "Profile, level, eval points"),
     ("logtime", "Hours on campus"),
     ("projects", "Latest projects and marks"),
-    ("evals", "Upcoming evaluations"),
+    ("logout", "Forget your 42 account"),
     ("help", "List commands"),
 ]
+
+
+def build_app(config: Config, accounts: Accounts,
+              box: Box) -> Application:  # type: ignore[type-arg]
+    app = Application.builder().token(config.telegram_token).build()
+    app.bot_data.update(config=config, intra=accounts.intra,
+                        accounts=accounts, box=box)
+    for name, func in [
+        ("start", handlers.start), ("login", handlers.login),
+        ("logout", handlers.logout), ("help", handlers.help_cmd),
+        ("evals", handlers.evals_cmd), ("notify", handlers.notify_cmd),
+        ("slots", handlers.slots_cmd), ("openslot", handlers.openslot_cmd),
+        ("closeslot", handlers.closeslot_cmd), ("user", handlers.user_cmd),
+        ("me", handlers.user_cmd), ("logtime", handlers.logtime_cmd),
+        ("projects", handlers.projects_cmd),
+    ]:
+        app.add_handler(CommandHandler(name, func))
+    app.add_handler(CallbackQueryHandler(handlers.button))
+    return app
+
+
+async def run(config: Config) -> None:
+    box = Box(config.secret_key)
+    intra = IntraClient(config.ft_client_id, config.ft_client_secret)
+    store = Store(box, config.database_url)
+    await store.init()
+    if not store.persistent:
+        log.warning("DATABASE_URL is not set: sign-ins are kept in a local "
+                    "file and are lost when the host restarts.")
+    accounts = Accounts(store, intra)
+    app = build_app(config, accounts, box)
+    web = build_web(app, config, intra, accounts, box)
+    server = uvicorn.Server(uvicorn.Config(
+        web, host="0.0.0.0", port=config.port, log_level="warning",
+    ))
+    async with app:
+        await app.bot.set_my_commands(
+            [BotCommand(name, desc) for name, desc in COMMANDS]
+        )
+        if app.job_queue is not None:
+            app.job_queue.run_repeating(
+                check_all, interval=config.poll_minutes * 60, first=20
+            )
+        await app.start()
+        if config.webhook:
+            # Telegram calls us, which also wakes a sleeping free host.
+            await app.bot.set_webhook(
+                url=f"{config.public_url}{WEBHOOK_PATH}",
+                secret_token=config.webhook_secret,
+                allowed_updates=Update.ALL_TYPES,
+            )
+        elif app.updater is not None:
+            # Long polling: no public address needed for Telegram.
+            await app.bot.delete_webhook()
+            await app.updater.start_polling()
+        log.info("Bot running; sign-in returns to %s", config.redirect_uri)
+        try:
+            await server.serve()
+        finally:
+            if app.updater is not None and app.updater.running:
+                await app.updater.stop()
+            await app.stop()
+            await intra.close()
 
 
 def main() -> None:
@@ -33,44 +109,7 @@ def main() -> None:
     except ConfigError as err:
         print(err, file=sys.stderr)
         sys.exit(1)
-
-    intra = IntraClient(config.ft_client_id, config.ft_client_secret)
-
-    async def post_init(app: Application) -> None:  # type: ignore[type-arg]
-        await app.bot.set_my_commands(
-            [BotCommand(name, desc) for name, desc in COMMANDS]
-        )
-
-    async def post_shutdown(app: Application) -> None:  # type: ignore[type-arg]
-        await intra.close()
-
-    app = (
-        Application.builder()
-        .token(config.telegram_token)
-        .post_init(post_init)
-        .post_shutdown(post_shutdown)
-        .build()
-    )
-    app.bot_data["config"] = config
-    app.bot_data["intra"] = intra
-    app.add_handler(CommandHandler("start", handlers.start))
-    app.add_handler(CommandHandler("help", handlers.help_cmd))
-    app.add_handler(CommandHandler("user", handlers.user_cmd))
-    app.add_handler(CommandHandler("logtime", handlers.logtime_cmd))
-    app.add_handler(CommandHandler("projects", handlers.projects_cmd))
-    app.add_handler(CommandHandler("evals", handlers.evals_cmd))
-    if config.webhook_base_url:
-        # Webhook: Telegram calls us, which also wakes a sleeping free host.
-        app.run_webhook(
-            listen="0.0.0.0",
-            port=config.port,
-            url_path=WEBHOOK_PATH,
-            webhook_url=f"{config.webhook_base_url}/{WEBHOOK_PATH}",
-            secret_token=config.webhook_secret,
-        )
-    else:
-        # Long polling: no domain, HTTPS or open port needed.
-        app.run_polling()
+    asyncio.run(run(config))
 
 
 if __name__ == "__main__":

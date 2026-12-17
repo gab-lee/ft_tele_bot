@@ -1,3 +1,7 @@
-python-telegram-bot[webhooks]==22.8
+python-telegram-bot[job-queue]==22.8
 httpx==0.28.1
 python-dotenv==1.2.4
+starlette==1.10.0
+uvicorn==0.58.0
+psycopg[binary]==3.3.10
+cryptography==51.0.1

@@ -1,113 +1,161 @@
 # ft_tele_bot
 
-A personal Telegram bot for checking your 42 intra from your phone.
+A Telegram bot for the 42 intra. Each person signs in with their own 42
+account, then gets their evaluations, evaluation messages and slot controls in
+Telegram.
 
-| Command | What it shows |
+| Command | What it does |
 |---|---|
-| `/user [login]` | Name, campus, where they are logged in, level per cursus, eval points, wallet |
+| `/start`, `/login` | Sends a "Sign in with 42" button. After sign-in the bot knows your login. |
+| `/evals` | Your upcoming evaluations, as evaluator and as evaluated |
+| `/notify on` / `off` | Messages when an evaluation is booked, and a reminder before it starts (on by default) |
+| `/slots` | Your open evaluation slots |
+| `/openslot 2026-12-20 14:00 60` | Opens an evaluation slot (date, start time, minutes in steps of 15), after a confirm button |
+| `/closeslot 1` | Closes slot number 1 from `/slots`, after a confirm button. Booked parts stay. |
+| `/user [login]` | Name, campus, where they are logged in, level, eval points, wallet |
 | `/logtime [login] [days]` | Hours on campus over the last N days (default 7, max 90) |
 | `/projects [login]` | Latest 20 projects with status and marks |
-| `/evals [login]` | Upcoming evaluations for that login |
+| `/logout` | Deletes your stored 42 tokens |
 
-Leave out the login to use your own (`FT_DEFAULT_LOGIN`). Only Telegram ids in
-`ALLOWED_USER_IDS` get answers; anyone else is told their id and nothing more.
+Without a login, the look-up commands use your own.
 
-It runs in one of two modes:
+## What the bot cannot do
 
-- **Webhook** (free hosts that sleep, such as Render): Telegram calls the bot's
-  URL, which also wakes it. Used when `WEBHOOK_URL` or Render's
-  `RENDER_EXTERNAL_URL` is set.
-- **Long polling** (any always-on machine): the bot asks Telegram for messages,
-  so it needs no domain, HTTPS or open port. Used otherwise.
+- **Book an evaluation for you** (pick someone's slot to be evaluated). No
+  public 42 API endpoint for that was found, so the bot leaves booking to the
+  intra. It can open and close your own evaluator slots instead.
+- Other people's upcoming evaluations stay hidden by the intra.
+
+## How it fits together
+
+```
+Telegram ──webhook──▶ Render (free web service) ──▶ 42 API
+                         │  ▲
+         Supabase ◀──────┘  └── cron-job.org pings /health every 5 min
+     (accounts, encrypted tokens)
+```
+
+- **Sign-in:** the 42 "authorization code" flow. The button opens the intra;
+  after you approve, 42 sends you back to `https://<service>/oauth/callback`
+  and the bot stores your tokens. The login comes from 42 itself, so nobody can
+  claim someone else's login by typing it.
+- **Encryption:** each person's 42 tokens are encrypted (Fernet) before they
+  go into the database. The key comes from `SECRET_KEY`, which only lives in
+  Render. If `SECRET_KEY` changes, people just sign in again.
+- **Database:** Render's free disk is wiped on every restart, so accounts live
+  in a free Postgres database (Supabase). The bot keeps them in memory and only
+  writes when something changes.
+- **Notifications:** every 5 minutes (`POLL_MINUTES`) the bot checks each
+  signed-in person's upcoming evaluations. Render's free service sleeps after
+  15 minutes without requests, and a sleeping service checks nothing, so a
+  free pinger keeps it awake (step 6).
 
 ## Secrets
 
-All secrets live in a `.env` file on the machine that runs the bot. `.env` is in
-`.gitignore`. Never commit it and never paste the values into a chat.
+Secrets go into Render's **Environment** page, or a local `.env` file that is
+in `.gitignore`. Never commit them and never paste them into a chat.
 
 | Variable | Where it comes from |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | @BotFather, `/newbot` |
-| `FT_CLIENT_ID`, `FT_CLIENT_SECRET` | Your 42 API app (see below) |
-| `ALLOWED_USER_IDS` | Your numeric Telegram id, from @userinfobot |
-| `FT_DEFAULT_LOGIN` | Your 42 login |
-| `WEBHOOK_SECRET` | Webhook mode only: a random string (Render generates it) |
+| `FT_CLIENT_ID`, `FT_CLIENT_SECRET` | Your 42 API app (step 2) |
+| `SECRET_KEY` | Any long random string. Render generates it from `render.yaml`. |
+| `DATABASE_URL` | Supabase's Session pooler string (step 3) |
+| `ALLOWED_USER_IDS` | Optional. Telegram ids allowed to use the bot, comma-separated. Empty means anyone who signs in with 42. |
+| `FT_DEFAULT_LOGIN` | Optional. Login used by look-ups when nobody is signed in. |
+| `WEBHOOK_SECRET` | Optional. Derived from `SECRET_KEY` when empty. |
+| `BOT_TIMEZONE` | Optional. Default `Asia/Singapore`. |
+| `POLL_MINUTES`, `REMIND_MINUTES` | Optional. Defaults 5 and 30. |
 
 ## 1. Create the Telegram bot
 
 1. In Telegram, open @BotFather and send `/newbot`.
 2. Pick a display name and a username ending in `bot`.
-3. BotFather replies with a token. Keep it for the `.env` file only.
-4. Open @userinfobot and note your numeric id for `ALLOWED_USER_IDS`.
+3. BotFather replies with a token. It goes into Render only.
 
-## 2. Create the 42 API app
+## 2. Set up the 42 API app
 
-1. Go to https://profile.intra.42.fr/oauth/applications/new
-2. Name it (e.g. `telegram-bot`). For the redirect URI, any value works because
-   the bot uses the client_credentials flow, e.g. `http://localhost`.
-3. Leave the scope as `public` and submit.
+1. Open https://profile.intra.42.fr/oauth/applications and open your app (or
+   create one with **Register a new app**).
+2. Set the **Redirect URI** to your Render address plus `/oauth/callback`,
+   for example `https://ft-telegram-bot.onrender.com/oauth/callback`. It must
+   match exactly. For local testing add `http://localhost:8080/oauth/callback`
+   on a second line.
+3. Under scopes, tick **public** and **projects** ("Manage teams, slots and all
+   projects related stuff"). `/slots`, `/openslot` and `/closeslot` need
+   `projects`.
 4. Copy the UID into `FT_CLIENT_ID` and the SECRET into `FT_CLIENT_SECRET`.
-   42 secrets expire after a while; when the bot says it could not get a token,
-   generate a new secret on the same page.
+   42 secrets expire after a while; when sign-in fails with a token error,
+   generate a new secret on the same page and update Render.
 
-## 3. Run it locally (optional)
+## 3. Set up the database (Supabase, free)
+
+1. In the Supabase dashboard, open your project and click **Connect** at the
+   top.
+2. Choose **Session pooler** and copy the string. It looks like
+   `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-…pooler.supabase.com:5432/postgres`.
+   Use the Session pooler, not the direct connection: the direct one is
+   IPv6-only on the free plan and Render cannot reach it.
+3. Replace `[YOUR-PASSWORD]` with your database password. If you do not have
+   it, use **Reset database password** in the same dialog. If the password has
+   characters like `@`, `/` or `#`, percent-encode them.
+4. Paste the full string into Render as `DATABASE_URL`. The bot creates its two
+   tables (`users`, `seen`) on start.
+
+Supabase pauses free projects after a week without activity. The bot touches
+the database whenever tokens are refreshed and at least once a day, so it does
+not go idle while the bot is awake.
+
+## 4. Deploy on Render (free)
+
+1. On Render, choose **New > Blueprint** and pick `gab-lee/ft_tele_bot`, or
+   open your existing service. `render.yaml` sets the free plan, Singapore,
+   Python and a generated `SECRET_KEY`.
+2. On the service's **Environment** page, set `TELEGRAM_BOT_TOKEN`,
+   `FT_CLIENT_ID`, `FT_CLIENT_SECRET` and `DATABASE_URL`. Check that
+   `SECRET_KEY` is there; if not, add one (any long random string).
+3. Deploy. Every push to `main` redeploys. On start the bot registers its
+   webhook with Telegram at `https://<service>.onrender.com/telegram`.
+4. Send `/start` to the bot and tap **Sign in with 42**.
+
+## 5. Check it works
+
+- `https://<service>.onrender.com/health` shows `ok`.
+- `/evals` lists your upcoming evaluations.
+- The first check after sign-in records your current evaluations without
+  messaging you; later bookings and reminders arrive as messages.
+
+## 6. Keep it awake for notifications (cron-job.org, free)
+
+1. Create a free account at https://cron-job.org.
+2. Add a cronjob for `https://<service>.onrender.com/health`, every 5 minutes.
+
+Render gives each workspace 750 free instance hours a month and a month has at
+most 744 hours, so one always-awake free service fits, as long as no other free
+service in the same workspace is awake too. Without the pinger the bot still
+answers commands (the first one after a sleep takes about a minute), but it only
+sends evaluation messages while awake.
+
+## Run it locally (optional)
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # then fill it in
+cp .env.example .env   # then fill it in; leave WEBHOOK_URL and DATABASE_URL empty
 .venv/bin/python -m ftbot
 ```
 
-Send `/start` to your bot.
+Locally the bot uses long polling, keeps accounts in `ftbot.sqlite3`, and
+serves the sign-in return page on `http://localhost:8080`. Render and a local
+copy cannot run at the same time with the same bot token: starting one switches
+Telegram between webhook and polling.
 
-## 4. Deploy free on Render (sleeps when idle)
+## Other hosts
 
-Render's free web service spins down after 15 minutes without requests and
-takes about a minute to wake. The first message after a quiet spell is slow;
-if it gets no answer, send it again.
-
-1. Sign in to Render with GitHub and choose **New > Blueprint**.
-2. Pick the `gab-lee/ft_tele_bot` repo. Render reads `render.yaml`
-   (free plan, Singapore, Python, `WEBHOOK_SECRET` generated for you).
-3. Fill in `TELEGRAM_BOT_TOKEN`, `FT_CLIENT_ID`, `FT_CLIENT_SECRET`,
-   `ALLOWED_USER_IDS` and `FT_DEFAULT_LOGIN` in Render's form. They stay in
-   Render, not in the repo.
-4. Deploy. On start the bot registers its own webhook with Telegram at
-   `https://<service>.onrender.com/telegram`.
-5. Send `/start` to the bot.
-
-Every push to `main` redeploys.
-
-## 5. Or run it on an always-on server (Ubuntu, systemd)
-
-Leave `WEBHOOK_URL` empty so it uses long polling.
-
-```bash
-# on the server, as root
-apt update && apt install -y python3-venv git
-useradd --system --create-home --home-dir /opt/ft-telegram-bot ftbot
-sudo -u ftbot git clone https://github.com/gab-lee/ft_tele_bot.git /opt/ft-telegram-bot/app
-cd /opt/ft-telegram-bot/app
-sudo -u ftbot python3 -m venv .venv
-sudo -u ftbot .venv/bin/pip install -r requirements.txt
-sudo -u ftbot cp .env.example .env
-sudo -u ftbot nano .env          # paste the secrets here, on the server only
-chmod 600 .env
-cp deploy/ft-telegram-bot.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now ft-telegram-bot
-journalctl -u ft-telegram-bot -f   # watch the logs
-```
-
-To update later: `cd /opt/ft-telegram-bot/app && sudo -u ftbot git pull && systemctl restart ft-telegram-bot`.
-
-### Or with Docker
-
-```bash
-docker build -t ft-telegram-bot .
-docker run -d --restart unless-stopped --env-file .env --name ftbot ft-telegram-bot
-```
+Any host works if the bot is reachable over HTTPS for the 42 sign-in return
+page. Set `WEBHOOK_URL` to the public `https://` address and `PORT` to the port
+the proxy forwards to. `Dockerfile` and `deploy/ft-telegram-bot.service`
+(systemd) are included.
 
 ## Development
 
@@ -120,10 +168,14 @@ docker run -d --restart unless-stopped --env-file .env --name ftbot ft-telegram-
 
 ## Notes
 
-- The intra allows about 2 requests a second per app; the client spaces calls out.
-- `/evals` reads `/v2/users/{login}/scale_teams` with `filter[future]=true`.
-  With an app token the intra may hide the evaluator until the slot starts, or
-  return nothing for other people's evaluations. If it stays empty for you, that
-  endpoint needs a user token (a later upgrade).
+- The intra rate limit is per app (about 2 requests a second and 1,200 an hour),
+  shared by everyone using the bot. Each signed-in person costs about 12
+  requests an hour at the default 5-minute check, so keep the group small or
+  raise `POLL_MINUTES`.
+- 42 access tokens last 2 hours. The bot refreshes them with the refresh token,
+  which 42 replaces on every refresh.
+- The 42 API behaviour for `/v2/me/slots` (needs the `projects` scope) and for
+  opening slots (`POST /v2/slots` needs your own `slot[user_id]`) comes from a
+  public project's recorded tests, not from 42's docs, which need a 42 sign-in.
 - Logs keep the `httpx` logger at WARNING, because its request lines include the
   bot token in the URL.

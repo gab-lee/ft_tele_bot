@@ -2,7 +2,7 @@ import asyncio
 
 import httpx
 
-from ftbot.intra import IntraClient, IntraError
+from ftbot.intra import IntraClient, IntraError, TokenRejected
 
 
 def _client(handler: object) -> IntraClient:
@@ -51,3 +51,38 @@ def test_not_found_raises() -> None:
             await client.close()
 
     asyncio.run(run())
+
+
+def test_code_exchange_and_refresh() -> None:
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/oauth/token"
+        form = dict(httpx.QueryParams(request.content.decode()))
+        seen.append(form)
+        if form["grant_type"] == "refresh_token" and form["refresh_token"] == "bad":
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        return httpx.Response(200, json={"access_token": "a2",
+                                         "refresh_token": "r2",
+                                         "expires_in": 7200})
+
+    async def run() -> None:
+        client = _client(handler)
+        url = client.authorize_url("https://x/oauth/callback", "st")
+        assert "scope=public+projects" in url and "state=st" in url
+        tokens = await client.exchange_code("c", "https://x/oauth/callback")
+        assert tokens.refresh_token == "r2"
+        refreshed = await client.refresh("r1")
+        assert refreshed.access_token == "a2"
+        try:
+            await client.refresh("bad")
+        except TokenRejected:
+            pass
+        else:
+            raise AssertionError("expected TokenRejected")
+        await client.close()
+
+    asyncio.run(run())
+    assert seen[0]["grant_type"] == "authorization_code"
+    assert seen[0]["redirect_uri"] == "https://x/oauth/callback"
+    assert seen[1]["refresh_token"] == "r1"

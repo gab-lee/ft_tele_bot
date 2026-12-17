@@ -4,12 +4,13 @@ import hashlib
 import os
 import re
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
 
 class ConfigError(Exception):
-    """Raised when a required setting is missing."""
+    """Raised when a required setting is missing or wrong."""
 
 
 @dataclass(frozen=True)
@@ -17,19 +18,44 @@ class Config:
     telegram_token: str
     ft_client_id: str
     ft_client_secret: str
+    secret_key: str
+    # Empty: anyone who signs in with 42 can use the bot.
     allowed_user_ids: frozenset[int]
     default_login: str | None
+    database_url: str | None
+    # Public address of this service, used for the 42 sign-in redirect.
+    public_url: str
     # Webhook mode (for hosts that sleep, such as Render's free tier).
-    # Empty webhook_base_url means long polling.
-    webhook_base_url: str | None
-    webhook_secret: str | None
+    # False means long polling.
+    webhook: bool
+    webhook_secret: str
     port: int
+    timezone: ZoneInfo
+    poll_minutes: int
+    remind_minutes: int
+
+    @property
+    def redirect_uri(self) -> str:
+        return f"{self.public_url}/oauth/callback"
 
 
 def _required(name: str) -> str:
     value = os.environ.get(name, "").strip()
     if not value:
         raise ConfigError(f"Missing environment variable {name}")
+    return value
+
+
+def _int(name: str, default: int, low: int, high: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as err:
+        raise ConfigError(f"{name} must be a whole number") from err
+    if not low <= value <= high:
+        raise ConfigError(f"{name} must be between {low} and {high}")
     return value
 
 
@@ -52,31 +78,43 @@ def _parse_ids(raw: str) -> frozenset[int]:
     for part in raw.split(","):
         part = part.strip()
         if part:
+            if not part.isdigit():
+                raise ConfigError("ALLOWED_USER_IDS must be numbers")
             ids.add(int(part))
     return frozenset(ids)
 
 
 def load_config() -> Config:
     load_dotenv()
-    allowed = _parse_ids(_required("ALLOWED_USER_IDS"))
-    if not allowed:
-        raise ConfigError("ALLOWED_USER_IDS must list at least one id")
-    default_login = os.environ.get("FT_DEFAULT_LOGIN", "").strip() or None
+    port = _int("PORT", 8080, 1, 65535)
     base_url = (
         os.environ.get("WEBHOOK_URL", "").strip()
         or os.environ.get("RENDER_EXTERNAL_URL", "").strip()
-        or None
+    ).rstrip("/")
+    secret_key = _required("SECRET_KEY")
+    if len(secret_key) < 16:
+        raise ConfigError("SECRET_KEY must be at least 16 characters")
+    webhook_secret = os.environ.get("WEBHOOK_SECRET", "").strip() or (
+        hashlib.sha256(f"telegram:{secret_key}".encode()).hexdigest()
     )
-    secret = os.environ.get("WEBHOOK_SECRET", "").strip() or None
-    if base_url and not secret:
-        raise ConfigError("WEBHOOK_SECRET is required in webhook mode")
+    tz_name = os.environ.get("BOT_TIMEZONE", "").strip() or "Asia/Singapore"
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError) as err:
+        raise ConfigError(f"Unknown BOT_TIMEZONE {tz_name}") from err
     return Config(
         telegram_token=_required("TELEGRAM_BOT_TOKEN"),
         ft_client_id=_required("FT_CLIENT_ID"),
         ft_client_secret=_required("FT_CLIENT_SECRET"),
-        allowed_user_ids=allowed,
-        default_login=default_login,
-        webhook_base_url=base_url.rstrip("/") if base_url else None,
-        webhook_secret=telegram_secret(secret) if secret else None,
-        port=int(os.environ.get("PORT", "8080")),
+        secret_key=secret_key,
+        allowed_user_ids=_parse_ids(os.environ.get("ALLOWED_USER_IDS", "")),
+        default_login=os.environ.get("FT_DEFAULT_LOGIN", "").strip() or None,
+        database_url=os.environ.get("DATABASE_URL", "").strip() or None,
+        public_url=base_url or f"http://localhost:{port}",
+        webhook=bool(base_url),
+        webhook_secret=telegram_secret(webhook_secret),
+        port=port,
+        timezone=tz,
+        poll_minutes=_int("POLL_MINUTES", 5, 1, 60),
+        remind_minutes=_int("REMIND_MINUTES", 30, 0, 240),
     )

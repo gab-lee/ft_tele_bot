@@ -10,3 +10,6 @@ __pycache__/
 venv/
 .mypy_cache/
 .pytest_cache/
+
+# Local account store
+*.sqlite3

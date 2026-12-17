@@ -1,110 +1,364 @@
 """Telegram command handlers."""
 
+from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from . import format as fmt
+from .accounts import Accounts, NotLinked
 from .config import Config
 from .intra import IntraClient, IntraError
+from .secrets import Box
+from .store import Account
+
+Ctx = ContextTypes.DEFAULT_TYPE
 
 HELP = (
-    "Commands:\n"
+    "Your account:\n"
+    "/login  sign in with 42 (or switch account)\n"
+    "/logout  forget your 42 account\n"
+    "/evals  your upcoming evaluations\n"
+    "/notify on|off  messages for new evaluations and reminders\n"
+    "/slots  your open evaluation slots\n"
+    "/openslot 2026-12-20 14:00 60  open a slot (date, time, minutes)\n"
+    "/closeslot 1  close slot number 1 from /slots\n"
+    "\n"
+    "Anyone:\n"
     "/user [login]  profile, level, eval points, where they are\n"
     "/logtime [login] [days]  hours on campus (default 7 days)\n"
     "/projects [login]  latest projects and marks\n"
-    "/evals [login]  upcoming evaluations\n"
-    "Without a login, your own (FT_DEFAULT_LOGIN) is used."
+    "Without a login, your own is used."
 )
 
+NOT_LINKED = "Sign in with 42 first: /login"
 
-def _config(context: ContextTypes.DEFAULT_TYPE) -> Config:
+
+def _config(context: Ctx) -> Config:
     config: Config = context.bot_data["config"]
     return config
 
 
-def _intra(context: ContextTypes.DEFAULT_TYPE) -> IntraClient:
+def _intra(context: Ctx) -> IntraClient:
     intra: IntraClient = context.bot_data["intra"]
     return intra
 
 
-def _allowed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+def _accounts(context: Ctx) -> Accounts:
+    accounts: Accounts = context.bot_data["accounts"]
+    return accounts
+
+
+def _box(context: Ctx) -> Box:
+    box: Box = context.bot_data["box"]
+    return box
+
+
+def _uid(update: Update) -> int | None:
     user = update.effective_user
-    return user is not None and user.id in _config(context).allowed_user_ids
+    return user.id if user else None
 
 
-def _login_arg(context: ContextTypes.DEFAULT_TYPE) -> str | None:
-    args = context.args or []
-    login = args[0].lower() if args and not args[0].isdigit() else None
-    return login or _config(context).default_login
+def _allowed(update: Update, context: Ctx) -> bool:
+    uid = _uid(update)
+    allowed = _config(context).allowed_user_ids
+    return uid is not None and (not allowed or uid in allowed)
 
 
-async def _send(update: Update, text: str) -> None:
+def _private(update: Update) -> bool:
+    chat = update.effective_chat
+    return chat is not None and chat.type == "private"
+
+
+async def _send(update: Update, text: str,
+                markup: InlineKeyboardMarkup | None = None) -> None:
     if update.effective_message:
-        await update.effective_message.reply_text(text)
+        await update.effective_message.reply_text(text, reply_markup=markup)
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    if not _allowed(update, context):
-        uid = user.id if user else "?"
-        await _send(update, f"Not authorised. Your Telegram id is {uid}.")
+async def _account(update: Update, context: Ctx) -> Account | None:
+    uid = _uid(update)
+    if uid is None:
+        return None
+    try:
+        return await _accounts(context).get(uid)
+    except NotLinked:
+        return None
+
+
+def login_markup(context: Ctx, telegram_id: int) -> InlineKeyboardMarkup:
+    config = _config(context)
+    url = _intra(context).authorize_url(
+        config.redirect_uri, _box(context).make_state(telegram_id)
+    )
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Sign in with 42",
+                                                       url=url)]])
+
+
+Handler = Callable[[Update, Ctx], Coroutine[Any, Any, None]]
+
+
+def guarded(func: Handler) -> Handler:
+    """Check access, and turn sign-in and 42 errors into short replies."""
+
+    async def wrapper(update: Update, context: Ctx) -> None:
+        if not _allowed(update, context):
+            if update.effective_message and _private(update):
+                await _send(update, "This bot is private. Your Telegram id "
+                            f"is {_uid(update)}.")
+            return
+        try:
+            await func(update, context)
+        except NotLinked:
+            await _send(update, NOT_LINKED)
+        except IntraError as err:
+            await _send(update, str(err))
+
+    return wrapper
+
+
+# ---- sign-in ---------------------------------------------------------------
+
+
+@guarded
+async def start(update: Update, context: Ctx) -> None:
+    acc = await _account(update, context)
+    if acc:
+        await _send(update, f"Signed in as {acc.login}.\n\n" + HELP)
         return
-    await _send(update, "Hi! " + HELP)
+    await login(update, context)
 
 
-async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if _allowed(update, context):
-        await _send(update, HELP)
-
-
-async def _run(update: Update, context: ContextTypes.DEFAULT_TYPE,
-               kind: str) -> None:
-    if not _allowed(update, context):
+@guarded
+async def login(update: Update, context: Ctx) -> None:
+    uid = _uid(update)
+    if uid is None:
         return
-    login = _login_arg(context)
-    if not login or not fmt.valid_login(login):
+    if not _private(update):
+        await _send(update, "Message me directly to sign in.")
+        return
+    await _send(
+        update,
+        "Tap the button and sign in on the 42 intra. The link works for "
+        "15 minutes and only for you.",
+        login_markup(context, uid),
+    )
+
+
+@guarded
+async def logout(update: Update, context: Ctx) -> None:
+    uid = _uid(update)
+    if uid is not None:
+        await _accounts(context).store.delete(uid)
+    await _send(update, "Done. I forgot your 42 account and tokens.")
+
+
+@guarded
+async def help_cmd(update: Update, context: Ctx) -> None:
+    await _send(update, HELP)
+
+
+# ---- the person's own data -------------------------------------------------
+
+
+@guarded
+async def evals_cmd(update: Update, context: Ctx) -> None:
+    args = context.args or []
+    if args:
+        login_arg = args[0].lower()
+        if not fmt.valid_login(login_arg):
+            await _send(update, "Give a valid 42 login.")
+            return
+        evals = await _intra(context).upcoming_evals(login_arg)
+        await _send(update, fmt.format_evals(login_arg, evals))
+        return
+    acc = await _accounts(context).get(_uid(update) or 0)
+    evals = await _accounts(context).upcoming_evals(acc)
+    await _send(update, fmt.format_my_evals(acc.login, evals,
+                                            _config(context).timezone))
+
+
+@guarded
+async def notify_cmd(update: Update, context: Ctx) -> None:
+    acc = await _accounts(context).get(_uid(update) or 0)
+    args = [a.lower() for a in context.args or []]
+    if args and args[0] in ("on", "off"):
+        acc.notify = args[0] == "on"
+        await _accounts(context).store.save(acc)
+    state = "on" if acc.notify else "off"
+    await _send(update, f"Evaluation messages are {state}. "
+                "Use /notify on or /notify off to change.")
+
+
+@guarded
+async def slots_cmd(update: Update, context: Ctx) -> None:
+    acc = await _accounts(context).get(_uid(update) or 0)
+    windows = fmt.slot_windows(await _accounts(context).slots(acc))
+    await _send(update, fmt.format_windows(windows, _config(context).timezone))
+
+
+def _confirm(yes_label: str, yes_data: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(yes_label, callback_data=yes_data),
+        InlineKeyboardButton("Cancel", callback_data="cancel"),
+    ]])
+
+
+@guarded
+async def openslot_cmd(update: Update, context: Ctx) -> None:
+    await _accounts(context).get(_uid(update) or 0)
+    tz = _config(context).timezone
+    args = context.args or []
+    usage = ("Usage: /openslot 2026-12-20 14:00 60\n"
+             "(date, start time, minutes in steps of 15)")
+    if len(args) < 2:
+        await _send(update, usage)
+        return
+    try:
+        begin = datetime.strptime(f"{args[0]} {args[1]}", "%Y-%m-%d %H:%M")
+        minutes = int(args[2]) if len(args) > 2 else 60
+    except ValueError:
+        await _send(update, usage)
+        return
+    if minutes % 15 or not 15 <= minutes <= 480:
+        await _send(update, "Minutes must be a multiple of 15, up to 480.")
+        return
+    begin = begin.replace(tzinfo=tz)
+    if begin.minute % 15:
+        await _send(update, "Start on a quarter hour, like 14:00 or 14:15.")
+        return
+    if begin <= datetime.now(tz):
+        await _send(update, "That time has passed.")
+        return
+    end = begin + timedelta(minutes=minutes)
+    await _send(
+        update,
+        f"Open an evaluation slot on {begin:%a %d %b %H:%M} to {end:%H:%M} "
+        f"({tz.key})? Other students can then book you to evaluate them.",
+        _confirm("Open slot", f"open:{int(begin.timestamp())}:{minutes}"),
+    )
+
+
+@guarded
+async def closeslot_cmd(update: Update, context: Ctx) -> None:
+    acc = await _accounts(context).get(_uid(update) or 0)
+    args = context.args or []
+    if not args or not args[0].isdigit():
+        await _send(update, "Usage: /closeslot 1 (a number from /slots)")
+        return
+    windows = fmt.slot_windows(await _accounts(context).slots(acc))
+    index = int(args[0]) - 1
+    if not 0 <= index < len(windows):
+        await _send(update, "No slot with that number. See /slots.")
+        return
+    window = windows[index]
+    if not window.free_ids:
+        await _send(update, "All of that slot is booked. Booked evaluations "
+                    "are cancelled on the intra, not here.")
+        return
+    tz = _config(context).timezone
+    booked = (" The booked part stays." if window.booked else "")
+    await _send(
+        update,
+        f"Close your slot {window.begin.astimezone(tz):%a %d %b %H:%M} to "
+        f"{window.end.astimezone(tz):%H:%M}?{booked}",
+        _confirm("Close slot", f"close:{int(window.begin.timestamp())}"),
+    )
+
+
+@guarded
+async def button(update: Update, context: Ctx) -> None:
+    query = update.callback_query
+    if query is None or not query.data:
+        return
+    await query.answer()
+    if query.data == "cancel":
+        await query.edit_message_text("Cancelled. Nothing changed.")
+        return
+    acc = await _accounts(context).get(query.from_user.id)
+    tz = _config(context).timezone
+    kind, _, rest = query.data.partition(":")
+    if kind == "open":
+        start_ts, minutes = (int(x) for x in rest.split(":"))
+        begin = datetime.fromtimestamp(start_ts, timezone.utc)
+        end = begin + timedelta(minutes=minutes)
+        try:
+            await _accounts(context).open_slot(
+                acc, begin.isoformat(), end.isoformat()
+            )
+        except IntraError as err:
+            await query.edit_message_text(f"The slot was not opened. {err}")
+            return
+        await query.edit_message_text(
+            f"Opened {begin.astimezone(tz):%a %d %b %H:%M} to "
+            f"{end.astimezone(tz):%H:%M}. Check it with /slots."
+        )
+    elif kind == "close":
+        start_ts = int(rest)
+        windows = fmt.slot_windows(await _accounts(context).slots(acc))
+        match = [w for w in windows if int(w.begin.timestamp()) == start_ts]
+        if not match:
+            await query.edit_message_text("That slot is gone already.")
+            return
+        closed = 0
+        try:
+            for sid in match[0].free_ids:
+                await _accounts(context).delete_slot(acc, sid)
+                closed += 1
+        except IntraError as err:
+            await query.edit_message_text(
+                f"Closed {closed} of {len(match[0].free_ids)} parts, then the "
+                f"intra refused: {err}"
+            )
+            return
+        await query.edit_message_text("Closed. Check it with /slots.")
+
+
+# ---- public look-ups (the app's own token) ---------------------------------
+
+
+async def _login_for(update: Update, context: Ctx) -> str | None:
+    args = context.args or []
+    if args and not args[0].isdigit():
+        return args[0].lower()
+    acc = await _account(update, context)
+    return acc.login if acc else _config(context).default_login
+
+
+@guarded
+async def user_cmd(update: Update, context: Ctx) -> None:
+    login_arg = await _login_for(update, context)
+    if not login_arg or not fmt.valid_login(login_arg):
         await _send(update, "Give a valid 42 login, e.g. /user gab-lee")
         return
-    intra = _intra(context)
-    try:
-        if kind == "user":
-            text = fmt.format_user(await intra.user(login))
-        elif kind == "logtime":
-            days = 7
-            for arg in context.args or []:
-                if arg.isdigit():
-                    days = max(1, min(int(arg), 90))
-            end = datetime.now(timezone.utc) + timedelta(days=1)
-            begin = end - timedelta(days=days)
-            stats = await intra.locations_stats(
-                login, begin.date().isoformat(), end.date().isoformat()
-            )
-            text = fmt.format_logtime(login, stats, days)
-        elif kind == "projects":
-            text = fmt.format_projects(login, await intra.projects(login))
-        else:
-            text = fmt.format_evals(login, await intra.upcoming_evals(login))
-    except IntraError as err:
-        text = str(err)
-    await _send(update, text)
+    await _send(update, fmt.format_user(await _intra(context).user(login_arg)))
 
 
-async def user_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await _run(update, context, "user")
+@guarded
+async def logtime_cmd(update: Update, context: Ctx) -> None:
+    login_arg = await _login_for(update, context)
+    if not login_arg or not fmt.valid_login(login_arg):
+        await _send(update, "Give a valid 42 login, e.g. /logtime gab-lee 7")
+        return
+    days = 7
+    for arg in context.args or []:
+        if arg.isdigit():
+            days = max(1, min(int(arg), 90))
+    end = datetime.now(timezone.utc) + timedelta(days=1)
+    begin = end - timedelta(days=days)
+    stats = await _intra(context).locations_stats(
+        login_arg, begin.date().isoformat(), end.date().isoformat()
+    )
+    await _send(update, fmt.format_logtime(login_arg, stats, days))
 
 
-async def logtime_cmd(update: Update,
-                      context: ContextTypes.DEFAULT_TYPE) -> None:
-    await _run(update, context, "logtime")
-
-
-async def projects_cmd(update: Update,
-                       context: ContextTypes.DEFAULT_TYPE) -> None:
-    await _run(update, context, "projects")
-
-
-async def evals_cmd(update: Update,
-                    context: ContextTypes.DEFAULT_TYPE) -> None:
-    await _run(update, context, "evals")
+@guarded
+async def projects_cmd(update: Update, context: Ctx) -> None:
+    login_arg = await _login_for(update, context)
+    if not login_arg or not fmt.valid_login(login_arg):
+        await _send(update, "Give a valid 42 login, e.g. /projects gab-lee")
+        return
+    projects = await _intra(context).projects(login_arg)
+    await _send(update, fmt.format_projects(login_arg, projects))
