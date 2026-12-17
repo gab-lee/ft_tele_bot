@@ -1,0 +1,54 @@
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+from ftbot import handlers
+from ftbot.accounts import NotLinked
+
+
+class FakeAccounts:
+    def __init__(self, linked: bool) -> None:
+        self.linked = linked
+
+    async def get(self, telegram_id: int) -> Any:
+        if not self.linked:
+            raise NotLinked()
+        return SimpleNamespace(login="gab-lee", telegram_id=telegram_id)
+
+
+def _run(func: Any, linked: bool) -> tuple[list[str], list[str]]:
+    sent: list[str] = []
+    ran: list[str] = []
+
+    async def reply_text(text: str, **_: Any) -> None:
+        sent.append(text)
+
+    update: Any = SimpleNamespace(
+        effective_user=SimpleNamespace(id=5),
+        effective_chat=SimpleNamespace(type="private"),
+        effective_message=SimpleNamespace(reply_text=reply_text),
+    )
+    context: Any = SimpleNamespace(
+        bot_data={"accounts": FakeAccounts(linked)}, args=[])
+
+    async def body(update: Any, context: Any) -> None:
+        ran.append("yes")
+
+    asyncio.run(func(body)(update, context))
+    return sent, ran
+
+
+def test_commands_need_sign_in() -> None:
+    sent, ran = _run(handlers.guarded, linked=False)
+    assert ran == []
+    assert sent == [handlers.NOT_LINKED]
+
+
+def test_signed_in_runs() -> None:
+    sent, ran = _run(handlers.guarded, linked=True)
+    assert ran == ["yes"] and sent == []
+
+
+def test_open_commands_run_before_sign_in() -> None:
+    sent, ran = _run(handlers.open_cmd, linked=False)
+    assert ran == ["yes"]

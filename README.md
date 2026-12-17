@@ -22,7 +22,11 @@ Telegram.
 | `/peek` | Everyone logged in at your campus right now, by seat |
 | `/logout` | Deletes your stored 42 tokens |
 
-Without a login, the look-up commands use your own.
+Only `/start`, `/login`, `/help` and `/logout` work before you sign in with
+42. Every other command replies "Sign in with 42 first" until you do. Anyone
+who signs in can use the bot; there is no list of allowed Telegram ids. The
+look-up commands take another login (for example `/stats someone`), and use
+your own when you give none.
 
 ## What the bot cannot do
 
@@ -42,8 +46,7 @@ All of these use the bot's own app token, so they work for any login.
 | `/exams` | `GET /v2/campus/:id/exams?filter[future]=true` | 10 min |
 | `/peek` | `GET /v2/campus/:id/locations?filter[active]=true`, up to 600 people | 1 min |
 
-The campus is your primary campus on the intra (the signed-in account, or
-`DEFAULT_LOGIN`).
+The campus is the signed-in person's primary campus on the intra.
 
 Limits:
 
@@ -159,8 +162,6 @@ in `.gitignore`. Never commit them and never paste them into a chat.
 | `FT_CLIENT_ID`, `FT_CLIENT_SECRET` | Your 42 API app (step 2) |
 | `SECRET_KEY` | Any long random string. Render generates it from `render.yaml`. |
 | `DATABASE_URL` | Supabase's Session pooler string (step 3) |
-| `ALLOWED_USER_IDS` | Optional. Telegram ids allowed to use the bot, comma-separated. Empty means anyone who signs in with 42. |
-| `FT_DEFAULT_LOGIN` | Optional. Login used by look-ups when nobody is signed in. |
 | `WEBHOOK_SECRET` | Optional. Derived from `SECRET_KEY` when empty. |
 | `BOT_TIMEZONE` | Optional. Default `Asia/Singapore`. |
 | `POLL_MINUTES`, `REMIND_MINUTES` | Optional. Defaults 5 and 30. |

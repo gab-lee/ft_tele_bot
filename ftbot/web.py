@@ -57,9 +57,6 @@ def build_web(app: Application,  # type: ignore[type-arg]
             return _page("Link expired",
                          "This sign-in link is old or not valid. Send /login "
                          "to the bot for a new one.", 400)
-        allowed = config.allowed_user_ids
-        if allowed and telegram_id not in allowed:
-            return _page("Not allowed", "This bot is private.", 403)
         try:
             tokens = await intra.exchange_code(code, config.redirect_uri)
             acc = await accounts.link(telegram_id, tokens)

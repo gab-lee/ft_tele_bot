@@ -19,9 +19,6 @@ class Config:
     ft_client_id: str
     ft_client_secret: str
     secret_key: str
-    # Empty: anyone who signs in with 42 can use the bot.
-    allowed_user_ids: frozenset[int]
-    default_login: str | None
     database_url: str | None
     # Public address of this service, used for the 42 sign-in redirect.
     public_url: str
@@ -73,17 +70,6 @@ def telegram_secret(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _parse_ids(raw: str) -> frozenset[int]:
-    ids = set()
-    for part in raw.split(","):
-        part = part.strip()
-        if part:
-            if not part.isdigit():
-                raise ConfigError("ALLOWED_USER_IDS must be numbers")
-            ids.add(int(part))
-    return frozenset(ids)
-
-
 def load_config() -> Config:
     load_dotenv()
     port = _int("PORT", 8080, 1, 65535)
@@ -107,8 +93,6 @@ def load_config() -> Config:
         ft_client_id=_required("FT_CLIENT_ID"),
         ft_client_secret=_required("FT_CLIENT_SECRET"),
         secret_key=secret_key,
-        allowed_user_ids=_parse_ids(os.environ.get("ALLOWED_USER_IDS", "")),
-        default_login=os.environ.get("FT_DEFAULT_LOGIN", "").strip() or None,
         database_url=os.environ.get("DATABASE_URL", "").strip() or None,
         public_url=base_url or f"http://localhost:{port}",
         webhook=bool(base_url),

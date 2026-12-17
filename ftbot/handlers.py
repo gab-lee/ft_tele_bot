@@ -30,7 +30,7 @@ HELP = (
     "/openslot 2026-12-20 14:00 60  open a slot (date, time, minutes)\n"
     "/closeslot 1  close slot number 1 from /slots\n"
     "\n"
-    "Anyone:\n"
+    "Look-ups (any login):\n"
     "/user [login]  profile, level, eval points, where they are\n"
     "/logtime [login] [days]  hours on campus (default 7 days)\n"
     "/projects [login]  latest projects and marks\n"
@@ -38,7 +38,8 @@ HELP = (
     "/holygraph [login]  Common Core checklist by circle\n"
     "/exams  upcoming exams at your campus\n"
     "/peek  who is logged in at your campus now\n"
-    "Without a login, your own is used."
+    "Without a login, your own is used.\n"
+    "Everything except /login and /help needs a 42 sign-in."
 )
 
 NOT_LINKED = "Sign in with 42 first: /login"
@@ -67,12 +68,6 @@ def _box(context: Ctx) -> Box:
 def _uid(update: Update) -> int | None:
     user = update.effective_user
     return user.id if user else None
-
-
-def _allowed(update: Update, context: Ctx) -> bool:
-    uid = _uid(update)
-    allowed = _config(context).allowed_user_ids
-    return uid is not None and (not allowed or uid in allowed)
 
 
 def _private(update: Update) -> bool:
@@ -122,16 +117,18 @@ def login_markup(context: Ctx, telegram_id: int) -> InlineKeyboardMarkup:
 Handler = Callable[[Update, Ctx], Coroutine[Any, Any, None]]
 
 
-def guarded(func: Handler) -> Handler:
-    """Check access, and turn sign-in and 42 errors into short replies."""
+def _wrap(func: Handler, need_login: bool) -> Handler:
+    """Turn sign-in and 42 errors into short replies.
+
+    need_login: refuse until the person has signed in with 42.
+    """
 
     async def wrapper(update: Update, context: Ctx) -> None:
-        if not _allowed(update, context):
-            if update.effective_message and _private(update):
-                await _send(update, "This bot is private. Your Telegram id "
-                            f"is {_uid(update)}.")
+        if _uid(update) is None:
             return
         try:
+            if need_login:
+                await _accounts(context).get(_uid(update) or 0)
             await func(update, context)
         except NotLinked:
             await _send(update, NOT_LINKED)
@@ -141,10 +138,20 @@ def guarded(func: Handler) -> Handler:
     return wrapper
 
 
+def guarded(func: Handler) -> Handler:
+    """A command for people signed in with 42."""
+    return _wrap(func, need_login=True)
+
+
+def open_cmd(func: Handler) -> Handler:
+    """A command that works before sign-in (start, login, help, logout)."""
+    return _wrap(func, need_login=False)
+
+
 # ---- sign-in ---------------------------------------------------------------
 
 
-@guarded
+@open_cmd
 async def start(update: Update, context: Ctx) -> None:
     acc = await _account(update, context)
     if acc:
@@ -153,7 +160,7 @@ async def start(update: Update, context: Ctx) -> None:
     await login(update, context)
 
 
-@guarded
+@open_cmd
 async def login(update: Update, context: Ctx) -> None:
     uid = _uid(update)
     if uid is None:
@@ -169,7 +176,7 @@ async def login(update: Update, context: Ctx) -> None:
     )
 
 
-@guarded
+@open_cmd
 async def logout(update: Update, context: Ctx) -> None:
     uid = _uid(update)
     if uid is not None:
@@ -177,7 +184,7 @@ async def logout(update: Update, context: Ctx) -> None:
     await _send(update, "Done. I forgot your 42 account and tokens.")
 
 
-@guarded
+@open_cmd
 async def help_cmd(update: Update, context: Ctx) -> None:
     await _send(update, HELP)
 
@@ -360,8 +367,8 @@ async def _login_for(update: Update, context: Ctx) -> str | None:
     args = context.args or []
     if args and not args[0].isdigit():
         return args[0].lower()
-    acc = await _account(update, context)
-    return acc.login if acc else _config(context).default_login
+    acc = await _accounts(context).get(_uid(update) or 0)
+    return acc.login
 
 
 @guarded
@@ -428,12 +435,9 @@ async def holygraph_cmd(update: Update, context: Ctx) -> None:
 
 
 async def _campus(update: Update, context: Ctx) -> tuple[int, str] | None:
-    """The campus of the signed-in person (or DEFAULT_LOGIN)."""
-    acc = await _account(update, context)
-    login_arg = acc.login if acc else _config(context).default_login
-    if not login_arg:
-        await _send(update, NOT_LINKED)
-        return None
+    """The primary campus of the signed-in person."""
+    acc = await _accounts(context).get(_uid(update) or 0)
+    login_arg = acc.login
     campus = fmt.primary_campus(await _intra(context).user(login_arg))
     if campus is None:
         await _send(update, f"No campus found for {login_arg}.")

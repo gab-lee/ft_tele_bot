@@ -16,8 +16,7 @@ from zoneinfo import ZoneInfo
 def _web(tmp_path: Path) -> TestClient:
     config = Config(
         telegram_token="123:abc", ft_client_id="i", ft_client_secret="s",
-        secret_key="0123456789abcdef", allowed_user_ids=frozenset(),
-        default_login=None, database_url=None,
+        secret_key="0123456789abcdef", database_url=None,
         public_url="https://x.onrender.com", webhook=True,
         webhook_secret="hook", port=8080, timezone=ZoneInfo("UTC"),
         poll_minutes=5, remind_minutes=30,
