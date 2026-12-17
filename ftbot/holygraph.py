@@ -27,7 +27,6 @@ NEXT_CIRCLES: list[list[Item]] = [
      ("Python Module 03",), ("Python Module 04",),
      ("Python Module 05", "Python Module 05 bis"),
      ("Python Module 06", "Python Module 06 bis"),
-     ("Python Module 07",), ("Python Module 08",),
      ("Python Module 09",), ("Python Module 10",),
      ("Exam Rank 02",)],
     [("Codexion",), ("Call Me Maybe",), ("Fly-in",), ("Exam Rank 03",)],

@@ -81,7 +81,8 @@ Limits:
 - **The holy graph circles are kept by hand** in `ftbot/holygraph.py`,
   because the API does not say which circle a project is in. There are two
   lists: 42next (the Common Core with Python modules, read from a public copy
-  of the intra holy graph) and the classic Common Core. The bot picks 42next
+  of the intra holy graph, with Python Modules 07 and 08 left out of
+  circle 2) and the classic Common Core. The bot picks 42next
   when you have validated the `42next` quest or have any Python module.
   A circle is ticked when the intra has validated its `common-core-rank-NN`
   quest, or when every project listed for it is validated. Projects that are

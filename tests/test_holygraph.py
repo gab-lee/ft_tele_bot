@@ -51,3 +51,10 @@ def test_classic_graph_when_no_python() -> None:
     assert "(classic Common Core)" in text
     assert "  - [~] minitalk" in text
     assert "  - [ ] so_long / FdF / fract-ol" in text
+
+
+def test_next_circle_2_leaves_out_modules_07_and_08() -> None:
+    names = [n for item in holygraph.NEXT_CIRCLES[2] for n in item]
+    assert "Python Module 07" not in names
+    assert "Python Module 08" not in names
+    assert "Python Module 09" in names
