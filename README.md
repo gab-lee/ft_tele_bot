@@ -10,7 +10,7 @@ Telegram.
 | `/evals` | Your upcoming evaluations, as evaluator and as evaluated |
 | `/notify on` / `off` | Messages when an evaluation is booked (including someone booking your slot), a reminder before each evaluation, and a reminder before each open slot starts (on by default) |
 | `/catchup [days]` | The evaluation messages the bot sent you, oldest first (default 7 days, up to 30) |
-| `/slots` | Your open evaluation slots |
+| `/slots` | Your upcoming slots, with Add slot, Remove slot and Move slot buttons (see below) |
 | `/openslot` | Opens an evaluation slot from a button menu: day, start time, length, then a confirm button (see below). `/openslot 2026-12-20 14:00 60` still works typed. |
 | `/closeslot 1` | Closes slot number 1 from `/slots`, after a confirm button. Booked parts stay. |
 | `/user` | Name, campus, where they are logged in, level, eval points, wallet |
@@ -50,6 +50,23 @@ The 42 API docs are behind a 42 sign-in and do not list the slot rules, so
 the menu follows the intra's own slot form: start at least 30 minutes from
 now, on a quarter hour, at least 1 hour long, up to 2 weeks ahead. If the
 intra refuses a slot anyway, the bot shows the intra's reason.
+
+### Managing slots from /slots
+
+`/slots` lists your upcoming slots and shows three buttons:
+
+- **Add slot**: the same day, time and length menu as `/openslot`.
+- **Remove slot**: pick a slot, then confirm. Booked slots are not offered. If
+  part of a slot is booked, only the free part is removed.
+- **Move slot**: pick a slot, then a new day, time and length, then confirm.
+  The 42 API docs are behind a 42 sign-in, so an edit endpoint could not be
+  confirmed, and the bot does not change a slot in place. It opens the new slot
+  first and closes the old one only if the new one opened. If the intra
+  refuses the new slot (for example because it overlaps the old one), the
+  old slot stays as it is. Slots with any booking cannot be moved.
+
+Every step has Back and Cancel, and nothing changes on the intra until you
+press the last button.
 
 ### Slot reminders
 

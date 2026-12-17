@@ -28,7 +28,7 @@ HELP = (
     "/projects  latest projects and marks\n"
     "/logtime [days]  hours on campus (default 7 days)\n"
     "/evals  your upcoming evaluations\n"
-    "/slots  your open evaluation slots\n"
+    "/slots  your upcoming slots, with buttons to add, remove or move\n"
     "/openslot  open a slot from a menu (day, time, length)\n"
     "/closeslot 1  close slot number 1 from /slots\n"
     "/notify on|off  messages for bookings and reminders for evaluations "
@@ -263,12 +263,141 @@ async def catchup_cmd(update: Update, context: Ctx) -> None:
                 mono=True)
 
 
+MAX_PICK = 10  # slots offered as buttons for remove and move
+
+
+async def _future_windows(context: Ctx, acc: Account) -> list[fmt.Window]:
+    now = datetime.now(timezone.utc)
+    windows = fmt.slot_windows(await _accounts(context).slots(acc))
+    return [w for w in windows if w.end > now]
+
+
+def _slots_markup(windows: list[fmt.Window]) -> InlineKeyboardMarkup:
+    row = [InlineKeyboardButton("Add slot", callback_data="os:days")]
+    if any(w.free_ids for w in windows):
+        row.append(InlineKeyboardButton("Remove slot", callback_data="sl:rm"))
+    if any(w.free_ids and not w.booked for w in windows):
+        row.append(InlineKeyboardButton("Move slot", callback_data="sl:mv"))
+    return InlineKeyboardMarkup([row])
+
+
 @guarded
 async def slots_cmd(update: Update, context: Ctx) -> None:
     acc = await _accounts(context).get(_uid(update) or 0)
-    windows = fmt.slot_windows(await _accounts(context).slots(acc))
+    windows = await _future_windows(context, acc)
     await _send(update, fmt.format_windows(windows, _config(context).timezone),
-                mono=True)
+                _slots_markup(windows), mono=True)
+
+
+async def _slots_view(query: Any, context: Ctx, acc: Account,
+                      action: str) -> None:
+    """The /slots list and its menu: sl:menu, sl:rm (pick) and sl:mv (pick)."""
+    tz = _config(context).timezone
+    windows = await _future_windows(context, acc)
+    if action == "menu":
+        await query.edit_message_text(
+            f"<pre>{html.escape(fmt.format_windows(windows, tz))}</pre>",
+            parse_mode=ParseMode.HTML, reply_markup=_slots_markup(windows))
+        return
+    if action == "rm":
+        pick = [w for w in windows if w.free_ids][:MAX_PICK]
+        title = "Which slot should I remove? Booked slots are not listed."
+        data = "sl:rm:{}"
+    else:
+        pick = [w for w in windows if w.free_ids and not w.booked][:MAX_PICK]
+        title = ("Which slot should I move? Slots with a booking are not "
+                 "listed, since a booked evaluation cannot move.")
+        data = "sl:mv:{}"
+    rows = [[InlineKeyboardButton(
+        slotmenu.window_label(w.begin, w.end, tz),
+        callback_data=data.format(int(w.begin.timestamp())))] for w in pick]
+    rows.append([InlineKeyboardButton("Back", callback_data="sl:menu"),
+                 InlineKeyboardButton("Cancel", callback_data="cancel")])
+    if not pick:
+        title = "There is no slot I can change."
+    await query.edit_message_text(title,
+                                  reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def _slot_action(query: Any, context: Ctx, acc: Account,
+                       data: str) -> None:
+    """sl:menu, sl:rm, sl:mv, then sl:rm:<start> or sl:mv:<start>."""
+    parts = data.split(":")
+    if len(parts) == 2:
+        await _slots_view(query, context, acc, parts[1])
+        return
+    tz = _config(context).timezone
+    start_ts = int(parts[2])
+    windows = await _future_windows(context, acc)
+    match = [w for w in windows if int(w.begin.timestamp()) == start_ts]
+    if not match or not match[0].free_ids:
+        await query.edit_message_text(
+            "That slot is gone or fully booked now. Send /slots to look "
+            "again.")
+        return
+    window = match[0]
+    label = slotmenu.window_label(window.begin, window.end, tz)
+    if parts[1] == "rm":
+        booked = " The booked part stays." if window.booked else ""
+        await query.edit_message_text(
+            f"Remove your slot {label}?{booked}",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("Remove slot",
+                                      callback_data=f"close:{start_ts}")],
+                [InlineKeyboardButton("Back", callback_data="sl:rm"),
+                 InlineKeyboardButton("Cancel", callback_data="cancel")],
+            ]))
+        return
+    if window.booked:
+        await query.edit_message_text(
+            "Someone booked part of that slot, so it cannot move. Send "
+            "/slots to look again.")
+        return
+    step = slotmenu.day_step(datetime.now(tz), f"mv:{start_ts}", "sl:mv")
+    await query.edit_message_text(f"Moving {label}.\n{step.text}",
+                                  reply_markup=_markup(step))
+
+
+async def _move(query: Any, context: Ctx, acc: Account, data: str) -> None:
+    """mvgo:<old start>:<new start>:<minutes>: open the new slot, then
+    close the old one only if that worked and nobody booked it meanwhile."""
+    tz = _config(context).timezone
+    _, old, new, minutes = data.split(":")
+    begin = datetime.fromtimestamp(int(new), timezone.utc)
+    end = begin + timedelta(minutes=int(minutes))
+    new_label = slotmenu.window_label(begin, end, tz)
+    try:
+        await _accounts(context).open_slot(acc, begin.isoformat(),
+                                           end.isoformat())
+    except IntraError as err:
+        await query.edit_message_text(
+            f"The intra refused the new slot, so your old slot stays as it "
+            f"is. {err}")
+        return
+    windows = await _future_windows(context, acc)
+    match = [w for w in windows if int(w.begin.timestamp()) == int(old)]
+    if not match:
+        await query.edit_message_text(
+            f"Opened {new_label}. The old slot was already gone. Check it "
+            "with /slots.")
+        return
+    window = match[0]
+    old_label = slotmenu.window_label(window.begin, window.end, tz)
+    closed = 0
+    try:
+        for sid in window.free_ids:
+            await _accounts(context).delete_slot(acc, sid)
+            closed += 1
+    except IntraError as err:
+        await query.edit_message_text(
+            f"Opened {new_label}, but the intra refused to close all of "
+            f"{old_label} ({closed} of {len(window.free_ids)} parts "
+            f"closed): {err}. Check it with /slots.")
+        return
+    kept = (" Someone booked part of the old slot meanwhile, so that part "
+            "stays." if window.booked else "")
+    await query.edit_message_text(
+        f"Moved {old_label} to {new_label}.{kept} Check it with /slots.")
 
 
 def _confirm(yes_label: str, yes_data: str) -> InlineKeyboardMarkup:
@@ -327,28 +456,40 @@ async def openslot_cmd(update: Update, context: Ctx) -> None:
 
 
 async def _slot_menu(query: Any, data: str, context: Ctx) -> None:
-    """Move the /openslot menu one step, editing the same message."""
+    """Move the day/time/length menu one step, editing the same message.
+
+    data is os:<step>... for a new slot, mv:<old start>:<step>... for a move.
+    """
     tz = _config(context).timezone
     now = datetime.now(tz)
-    parts = data.split(":")
     step: slotmenu.Step | None = None
+    old_label: str | None = None
     try:
-        if parts[1] == "days":
-            step = slotmenu.day_step(now)
-        elif parts[1] == "d":
-            step = slotmenu.hour_step(now, parts[2])
-        elif parts[1] == "h":
-            step = slotmenu.minute_step(now, parts[2], parts[3])
-        elif parts[1] == "m":
-            step = slotmenu.length_step(now, parts[2], parts[3], tz)
-        elif parts[1] == "c":
-            step = slotmenu.confirm_step(now, int(parts[2]), int(parts[3]),
-                                         tz)
+        if data.startswith("mv:"):
+            _, old, tail = data.split(":", 2)
+            prefix = f"mv:{int(old)}"
+            was = datetime.fromtimestamp(int(old), tz)
+            old_label = f"from {was:%a %d %b %H:%M}"
+            back = "sl:mv"
+        else:
+            prefix, tail, back = "os", data[3:], "sl:menu"
+        parts = tail.split(":")
+        if parts[0] == "days":
+            step = slotmenu.day_step(now, prefix, back)
+        elif parts[0] == "d":
+            step = slotmenu.hour_step(now, parts[1], prefix)
+        elif parts[0] == "h":
+            step = slotmenu.minute_step(now, parts[1], parts[2], prefix)
+        elif parts[0] == "m":
+            step = slotmenu.length_step(now, parts[1], parts[2], tz, prefix)
+        elif parts[0] == "c":
+            step = slotmenu.confirm_step(now, int(parts[1]), int(parts[2]),
+                                         tz, prefix, old_label)
     except (IndexError, ValueError):
         step = None
     if step is None:
         await query.edit_message_text(
-            "That time has passed. Send /openslot to pick again.")
+            "That time has passed. Send /slots to pick again.")
         return
     await query.edit_message_text(step.text, reply_markup=_markup(step))
 
@@ -389,10 +530,16 @@ async def button(update: Update, context: Ctx) -> None:
     if query.data == "cancel":
         await query.edit_message_text("Cancelled. Nothing changed.")
         return
-    if query.data.startswith("os:"):
+    if query.data.startswith(("os:", "mv:")):
         await _slot_menu(query, query.data, context)
         return
     acc = await _accounts(context).get(query.from_user.id)
+    if query.data.startswith("sl:"):
+        await _slot_action(query, context, acc, query.data)
+        return
+    if query.data.startswith("mvgo:"):
+        await _move(query, context, acc, query.data)
+        return
     tz = _config(context).timezone
     kind, _, rest = query.data.partition(":")
     if kind == "open":
@@ -428,7 +575,7 @@ async def button(update: Update, context: Ctx) -> None:
                 f"intra refused: {err}"
             )
             return
-        await query.edit_message_text("Closed. Check it with /slots.")
+        await query.edit_message_text("Removed. Check it with /slots.")
 
 
 # ---- public look-ups (the app's own token) ---------------------------------

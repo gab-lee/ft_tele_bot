@@ -256,10 +256,12 @@ def format_windows(windows: list[Window], tz: tzinfo) -> str:
         begin = w.begin.astimezone(tz)
         end = w.end.astimezone(tz)
         value = f"{begin:%a %d %b %H:%M} to {end:%H:%M}"
-        if w.booked:
+        if w.booked and not w.free_ids:
+            value += " (booked)"
+        elif w.booked:
             value += " (partly booked)"
         rows.append((f"{n}.", value))
-    return block("Slots", rows, ["Close one with /closeslot <number>."])
+    return block("Slots", rows)
 
 
 def format_catchup(history: list[tuple[float, str]], days: int,

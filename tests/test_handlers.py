@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 from ftbot import handlers
 from ftbot.accounts import NotLinked
@@ -95,3 +95,105 @@ def test_slot_menu_button_moves_one_step() -> None:
     assert first.callback_data.startswith("os:d:")
     asyncio.run(handlers._slot_menu(query, "os:d:20000101", context))
     assert edits[-1][0].startswith("That time has passed")
+
+
+class SlotAccounts:
+    """Fake accounts holding intra slot chunks."""
+
+    def __init__(self, chunks: list[dict[str, Any]],
+                 refuse_open: bool = False) -> None:
+        self.chunks = chunks
+        self.refuse_open = refuse_open
+        self.opened: list[tuple[str, str]] = []
+        self.deleted: list[int] = []
+
+    async def get(self, telegram_id: int) -> Any:
+        return SimpleNamespace(login="gab-lee", telegram_id=telegram_id)
+
+    async def slots(self, acc: Any) -> list[dict[str, Any]]:
+        return [c for c in self.chunks if c["id"] not in self.deleted]
+
+    async def open_slot(self, acc: Any, begin: str, end: str) -> list[Any]:
+        from ftbot.intra import IntraError
+        if self.refuse_open:
+            raise IntraError("Slot overlaps another slot")
+        self.opened.append((begin, end))
+        return []
+
+    async def delete_slot(self, acc: Any, slot_id: int) -> None:
+        self.deleted.append(slot_id)
+
+
+def _chunk(sid: int, begin: Any, booked: bool = False) -> dict[str, Any]:
+    from datetime import timedelta
+    return {"id": sid, "begin_at": begin.isoformat(),
+            "end_at": (begin + timedelta(minutes=15)).isoformat(),
+            "scale_team": {"id": 1} if booked else None}
+
+
+def _slot_ctx(accounts: Any) -> tuple[Any, Any, list[tuple[str, Any]]]:
+    from zoneinfo import ZoneInfo
+    edits: list[tuple[str, Any]] = []
+
+    async def edit_message_text(text: str, reply_markup: Any = None,
+                                **_: Any) -> None:
+        edits.append((text, reply_markup))
+
+    query: Any = SimpleNamespace(edit_message_text=edit_message_text)
+    context: Any = SimpleNamespace(bot_data={
+        "accounts": accounts,
+        "config": SimpleNamespace(timezone=ZoneInfo("Asia/Singapore"))})
+    return query, context, edits
+
+
+def _future(hours: int) -> Any:
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc).replace(minute=0, second=0,
+                                             microsecond=0)
+    return now + timedelta(hours=hours)
+
+
+def test_remove_and_move_lists_skip_booked_slots() -> None:
+    from datetime import timedelta
+    free, booked = _future(30), _future(50)
+    accounts = SlotAccounts([
+        _chunk(1, free), _chunk(2, free + timedelta(minutes=15)),
+        _chunk(3, booked, booked=True)])
+    query, context, edits = _slot_ctx(accounts)
+    acc: Any = SimpleNamespace()
+    asyncio.run(handlers._slot_action(query, context, acc, "sl:rm"))
+    rm = [b.callback_data for row in edits[-1][1].inline_keyboard
+          for b in row]
+    assert f"sl:rm:{int(free.timestamp())}" in rm
+    assert f"sl:rm:{int(booked.timestamp())}" not in rm
+    asyncio.run(handlers._slot_action(
+        query, context, acc, f"sl:rm:{int(booked.timestamp())}"))
+    assert "fully booked" in edits[-1][0]
+    asyncio.run(handlers._slot_action(
+        query, context, acc, f"sl:mv:{int(free.timestamp())}"))
+    assert edits[-1][0].startswith("Moving ")
+    first = edits[-1][1].inline_keyboard[0][0].callback_data
+    assert first.startswith(f"mv:{int(free.timestamp())}:d:")
+
+
+def test_move_opens_new_then_closes_old() -> None:
+    from datetime import timedelta
+    old, new = _future(30), _future(60)
+    accounts = SlotAccounts([_chunk(1, old),
+                             _chunk(2, old + timedelta(minutes=15))])
+    query, context, edits = _slot_ctx(accounts)
+    data = f"mvgo:{int(old.timestamp())}:{int(new.timestamp())}:60"
+    asyncio.run(handlers._move(query, context, cast(Any, None), data))
+    assert len(accounts.opened) == 1
+    assert accounts.deleted == [1, 2]
+    assert edits[-1][0].startswith("Moved ")
+
+
+def test_move_keeps_old_slot_when_intra_refuses_new() -> None:
+    old, new = _future(30), _future(31)
+    accounts = SlotAccounts([_chunk(1, old)], refuse_open=True)
+    query, context, edits = _slot_ctx(accounts)
+    data = f"mvgo:{int(old.timestamp())}:{int(new.timestamp())}:60"
+    asyncio.run(handlers._move(query, context, cast(Any, None), data))
+    assert accounts.deleted == []
+    assert "old slot stays as it is" in edits[-1][0]

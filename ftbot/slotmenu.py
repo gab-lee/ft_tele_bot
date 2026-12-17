@@ -1,4 +1,6 @@
-"""The button menu behind /openslot: day, start time, length, confirm.
+"""The button menus behind /slots and /openslot: day, start time, length,
+confirm. The same steps serve "move", with a prefix that carries the old
+slot's start time.
 
 Each step is a pure function that returns the prompt and the rows of
 (label, callback data) buttons, so it can be tested without Telegram.
@@ -47,7 +49,8 @@ def _footer(back: str | None) -> list[Button]:
     return row + [("Cancel", "cancel")]
 
 
-def day_step(now: datetime) -> Step:
+def day_step(now: datetime, prefix: str = "os",
+             back: str = "sl:menu") -> Step:
     first = earliest_start(now).date()
     days = [first + timedelta(days=n) for n in range(DAYS_AHEAD)]
     today = now.date()
@@ -56,12 +59,14 @@ def day_step(now: datetime) -> Step:
         label = ("Today" if d == today else
                  "Tomorrow" if d == today + timedelta(days=1) else
                  d.strftime("%a %d %b"))
-        buttons.append((label, f"os:d:{d:%Y%m%d}"))
-    return Step("Open an evaluation slot. Pick the day:",
-                _chunk(buttons, 3) + [_footer(None)])
+        buttons.append((label, f"{prefix}:d:{d:%Y%m%d}"))
+    title = ("Move the slot. Pick the new day:" if prefix != "os"
+             else "Open an evaluation slot. Pick the day:")
+    return Step(title, _chunk(buttons, 3) + [_footer(back)])
 
 
-def hour_step(now: datetime, day_code: str) -> Step | None:
+def hour_step(now: datetime, day_code: str,
+              prefix: str = "os") -> Step | None:
     day = _day(day_code)
     first = earliest_start(now)
     hours = [h for h in range(24)
@@ -69,12 +74,14 @@ def hour_step(now: datetime, day_code: str) -> Step | None:
              + timedelta(hours=h, minutes=45) >= first]
     if not hours:
         return None
-    buttons = [(f"{h:02d}:00", f"os:h:{day_code}:{h:02d}") for h in hours]
+    buttons = [(f"{h:02d}:00", f"{prefix}:h:{day_code}:{h:02d}")
+               for h in hours]
     return Step(f"{day:%a %d %b}. Pick the start hour:",
-                _chunk(buttons, 4) + [_footer("os:days")])
+                _chunk(buttons, 4) + [_footer(f"{prefix}:days")])
 
 
-def minute_step(now: datetime, day_code: str, hour: str) -> Step | None:
+def minute_step(now: datetime, day_code: str, hour: str,
+                prefix: str = "os") -> Step | None:
     day = _day(day_code)
     first = earliest_start(now)
     base = datetime.combine(day, datetime.min.time(), first.tzinfo) \
@@ -83,9 +90,10 @@ def minute_step(now: datetime, day_code: str, hour: str) -> Step | None:
     starts = [s for s in starts if s >= first]
     if not starts:
         return None
-    buttons = [(f"{s:%H:%M}", f"os:m:{day_code}:{s:%H%M}") for s in starts]
+    buttons = [(f"{s:%H:%M}", f"{prefix}:m:{day_code}:{s:%H%M}")
+               for s in starts]
     return Step(f"{day:%a %d %b}. Pick the start time:",
-                [buttons, _footer(f"os:d:{day_code}")])
+                [buttons, _footer(f"{prefix}:d:{day_code}")])
 
 
 def start_of(day_code: str, hhmm: str, tz: tzinfo) -> datetime:
@@ -94,7 +102,7 @@ def start_of(day_code: str, hhmm: str, tz: tzinfo) -> datetime:
 
 
 def length_step(now: datetime, day_code: str, hhmm: str,
-                tz: tzinfo) -> Step | None:
+                tz: tzinfo, prefix: str = "os") -> Step | None:
     begin = start_of(day_code, hhmm, tz)
     if begin < earliest_start(now):
         return None
@@ -103,20 +111,34 @@ def length_step(now: datetime, day_code: str, hhmm: str,
         end = begin + timedelta(minutes=minutes)
         label = f"{minutes // 60}h{minutes % 60:02d}".replace("h00", "h")
         buttons.append((f"{label} (to {end:%H:%M})",
-                        f"os:c:{int(begin.timestamp())}:{minutes}"))
+                        f"{prefix}:c:{int(begin.timestamp())}:{minutes}"))
     return Step(f"{begin:%a %d %b %H:%M}. Pick how long:",
-                _chunk(buttons, 2) + [_footer(f"os:h:{day_code}:{hhmm[:2]}")])
+                _chunk(buttons, 2)
+                + [_footer(f"{prefix}:h:{day_code}:{hhmm[:2]}")])
 
 
 def confirm_step(now: datetime, start_ts: int, minutes: int,
-                 tz: tzinfo) -> Step | None:
+                 tz: tzinfo, prefix: str = "os",
+                 old_label: str | None = None) -> Step | None:
+    """The last step. prefix "mv:<old start>" makes it a move."""
     begin = datetime.fromtimestamp(start_ts, tz)
     if begin < earliest_start(now) or minutes not in LENGTHS:
         return None
     end = begin + timedelta(minutes=minutes)
-    day_code, hhmm = f"{begin:%Y%m%d}", f"{begin:%H%M}"
-    text = (f"Open an evaluation slot on {begin:%a %d %b %H:%M} to "
-            f"{end:%H:%M}? Other students can then book you to evaluate "
-            "them.")
-    return Step(text, [[("Open slot", f"open:{start_ts}:{minutes}")],
-                       _footer(f"os:m:{day_code}:{hhmm}")])
+    back = _footer(f"{prefix}:m:{begin:%Y%m%d}:{begin:%H%M}")
+    new = f"{begin:%a %d %b %H:%M} to {end:%H:%M}"
+    if prefix == "os":
+        return Step(
+            f"Open an evaluation slot on {new}? Other students can then "
+            "book you to evaluate them.",
+            [[("Open slot", f"open:{start_ts}:{minutes}")], back])
+    old_ts = prefix.split(":")[1]
+    return Step(
+        f"Move your slot {old_label or ''} to {new}? I open the new slot "
+        "first, and close the old one only if the new one opened. If the "
+        "intra refuses the new slot, the old one stays as it is.",
+        [[("Move slot", f"mvgo:{old_ts}:{start_ts}:{minutes}")], back])
+
+
+def window_label(begin: datetime, end: datetime, tz: tzinfo) -> str:
+    return f"{begin.astimezone(tz):%a %d %b %H:%M}-{end.astimezone(tz):%H:%M}"

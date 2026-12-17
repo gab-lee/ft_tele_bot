@@ -60,3 +60,23 @@ def test_confirm_refuses_past_or_odd_length() -> None:
     assert slotmenu.confirm_step(NOW, past, 60, SG) is None
     later = int(datetime(2026, 12, 18, 14, 0, tzinfo=SG).timestamp())
     assert slotmenu.confirm_step(NOW, later, 45, SG) is None
+
+
+def test_move_steps_carry_the_old_slot() -> None:
+    prefix = "mv:1766037600"
+    days = slotmenu.day_step(NOW, prefix, "sl:mv")
+    assert days.text.startswith("Move the slot")
+    assert _data(days)[0] == f"{prefix}:d:20261217"
+    assert ("Back", "sl:mv") in days.rows[-1]
+    lengths = slotmenu.length_step(NOW, "20261218", "1400", SG, prefix)
+    assert lengths is not None
+    pick = [d for d in _data(lengths) if d.startswith(f"{prefix}:c:")][0]
+    ts, minutes = pick.split(":")[3:]
+    confirm = slotmenu.confirm_step(NOW, int(ts), int(minutes), SG, prefix,
+                                    "from Thu 17 Dec 20:00")
+    assert confirm is not None
+    assert "Move your slot from Thu 17 Dec 20:00 to Fri 18 Dec 14:00" \
+        in confirm.text
+    assert "close the old one only if the new one opened" in confirm.text
+    assert _data(confirm)[0] == f"mvgo:1766037600:{ts}:60"
+    assert all(len(d.encode()) <= 64 for d in _data(confirm))
