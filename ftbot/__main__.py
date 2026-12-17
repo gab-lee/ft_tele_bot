@@ -32,7 +32,7 @@ COMMANDS = [
     ("projects", "Latest projects and marks"),
     ("stats", "Level, milestone, blackhole deadline"),
     ("holygraph", "Common Core checklist by circle"),
-    ("exams", "Upcoming exams at your campus"),
+    ("exams", "The next 4 exams at your campus"),
     ("peek", "Who is logged in at your campus"),
     ("logout", "Forget your 42 account"),
     ("help", "List commands"),

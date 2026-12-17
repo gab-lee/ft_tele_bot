@@ -159,6 +159,9 @@ def test_exams_and_peek() -> None:
     text = fmt.format_exams("Singapore", exams, SG)
     assert "Fri 18 Dec 14:00 to 17:00  Exam Rank 02  at c3  (12/40" in text
     assert "No upcoming exams" in fmt.format_exams("Singapore", [], SG)
+    many = fmt.format_exams("Singapore", exams * 6, SG)
+    assert many.splitlines()[0] == "Next 4 exams at Singapore:"
+    assert len(many.splitlines()) == 5
     peek = fmt.format_peek("Singapore", [
         {"host": "c2r1s2", "user": {"login": "bbb"}},
         {"host": "c1r1s1", "user": {"login": "aaa"}},

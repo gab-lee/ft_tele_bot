@@ -36,7 +36,7 @@ HELP = (
     "/projects [login]  latest projects and marks\n"
     "/stats [login]  level, milestone, blackhole deadline\n"
     "/holygraph [login]  Common Core checklist by circle\n"
-    "/exams  upcoming exams at your campus\n"
+    "/exams  the next 4 exams at your campus\n"
     "/peek  who is logged in at your campus now\n"
     "Without a login, your own is used.\n"
     "Everything except /login and /help needs a 42 sign-in."

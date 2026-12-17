@@ -328,11 +328,15 @@ def format_stats(user: dict[str, Any], quests: list[dict[str, Any]],
     return "\n".join(lines)
 
 
+MAX_EXAMS = 4
+
+
 def format_exams(campus: str, exams: list[dict[str, Any]], tz: tzinfo) -> str:
     if not exams:
         return f"No upcoming exams listed for {campus}."
-    lines = [f"Upcoming exams at {campus}:"]
-    for ex in exams[:10]:
+    shown = exams[:MAX_EXAMS]
+    lines = [f"Next {len(shown)} exams at {campus}:"]
+    for ex in shown:
         begin = parse_time(ex.get("begin_at"))
         end = parse_time(ex.get("end_at"))
         when = f"{begin.astimezone(tz):%a %d %b %H:%M}" if begin else "?"

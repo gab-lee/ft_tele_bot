@@ -18,7 +18,7 @@ Telegram.
 | `/projects [login]` | Latest 20 projects with status and marks |
 | `/stats [login]` | Common Core level, grade, milestone (highest rank validated), blackhole deadline with days left, eval points, wallet |
 | `/holygraph [login]` | Common Core checklist by circle, in a code block (see below) |
-| `/exams` (or `/exam_schedule`) | Upcoming exams at your campus, with sign-up counts |
+| `/exams` (or `/exam_schedule`) | The next 4 exams at your campus, with sign-up counts |
 | `/peek` | Everyone logged in at your campus right now, by seat |
 | `/logout` | Deletes your stored 42 tokens |
 
