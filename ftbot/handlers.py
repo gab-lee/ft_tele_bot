@@ -7,6 +7,7 @@ from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from . import format as fmt
@@ -20,26 +21,25 @@ from .store import Account
 Ctx = ContextTypes.DEFAULT_TYPE
 
 HELP = (
-    "Your account:\n"
     "/login  sign in with 42 (or switch account)\n"
-    "/logout  forget your 42 account\n"
+    "/user  profile, level, eval points, where you are\n"
+    "/stats  level, milestone, blackhole deadline\n"
+    "/holygraph  Common Core checklist by circle\n"
+    "/projects  latest projects and marks\n"
+    "/logtime [days]  hours on campus (default 7 days)\n"
     "/evals  your upcoming evaluations\n"
-    "/notify on|off  messages for new evaluations and reminders\n"
-    "/catchup [days]  messages I sent you (default 7 days, up to 30)\n"
     "/slots  your open evaluation slots\n"
     "/openslot 2026-12-20 14:00 60  open a slot (date, time, minutes)\n"
     "/closeslot 1  close slot number 1 from /slots\n"
-    "\n"
-    "Look-ups (any login):\n"
-    "/user [login]  profile, level, eval points, where they are\n"
-    "/logtime [login] [days]  hours on campus (default 7 days)\n"
-    "/projects [login]  latest projects and marks\n"
-    "/stats [login]  level, milestone, blackhole deadline\n"
-    "/holygraph [login]  Common Core checklist by circle\n"
+    "/notify on|off  messages for new evaluations and reminders\n"
+    "/catchup [days]  messages I sent you (default 7 days, up to 30)\n"
     "/exams  the next 4 exams at your campus\n"
     "/peek  who is logged in at your campus now\n"
-    "Without a login, your own is used.\n"
-    "Everything except /login and /help needs a 42 sign-in."
+    "/clear  delete this chat's messages from the last 48 hours\n"
+    "/logout  forget your 42 account\n"
+    "\n"
+    "Everything except /login, /help, /clear and /logout needs a 42 "
+    "sign-in."
 )
 
 NOT_LINKED = "Sign in with 42 first: /login"
@@ -187,6 +187,30 @@ async def logout(update: Update, context: Ctx) -> None:
 @open_cmd
 async def help_cmd(update: Update, context: Ctx) -> None:
     await _send(update, HELP)
+
+
+@open_cmd
+async def clear_cmd(update: Update, context: Ctx) -> None:
+    """Delete the chat's recent messages, the user's and the bot's.
+
+    Bots cannot list a chat's history, so this walks message ids back from
+    the /clear message. Telegram only lets a bot delete messages that are
+    less than 48 hours old; older ones stay.
+    """
+    message = update.effective_message
+    chat = update.effective_chat
+    if message is None or chat is None:
+        return
+    if not _private(update):
+        await _send(update, "Message me directly to use /clear.")
+        return
+    for batch in fmt.clear_batches(message.message_id):
+        try:
+            await context.bot.delete_messages(chat.id, batch)
+        except TelegramError:
+            # A batch can fail if nothing in it can be deleted (too old,
+            # already gone). Carry on with the rest.
+            continue
 
 
 # ---- the person's own data -------------------------------------------------

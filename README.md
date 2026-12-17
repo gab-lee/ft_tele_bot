@@ -13,20 +13,30 @@ Telegram.
 | `/slots` | Your open evaluation slots |
 | `/openslot 2026-12-20 14:00 60` | Opens an evaluation slot (date, start time, minutes in steps of 15), after a confirm button |
 | `/closeslot 1` | Closes slot number 1 from `/slots`, after a confirm button. Booked parts stay. |
-| `/user [login]` | Name, campus, where they are logged in, level, eval points, wallet |
-| `/logtime [login] [days]` | Hours on campus over the last N days (default 7, max 90) |
-| `/projects [login]` | Latest 20 projects with status and marks |
-| `/stats [login]` | Common Core level, grade, milestone (highest rank validated), blackhole deadline with days left, eval points, wallet |
-| `/holygraph [login]` | Common Core checklist by circle, in a code block (see below) |
+| `/user` | Name, campus, where they are logged in, level, eval points, wallet |
+| `/logtime [days]` | Hours on campus over the last N days (default 7, max 90) |
+| `/projects` | Latest 20 projects with status and marks |
+| `/stats` | Common Core level, grade, milestone (highest rank validated), blackhole deadline with days left, eval points, wallet |
+| `/holygraph` | Common Core checklist by circle, in a code block (see below) |
 | `/exams` (or `/exam_schedule`) | The next 4 exams at your campus, with sign-up counts |
 | `/peek` | Everyone logged in at your campus right now, by seat |
+| `/clear` | Deletes this chat's messages from the last 48 hours, yours and the bot's (see below) |
+| `/help` | Lists the commands |
 | `/logout` | Deletes your stored 42 tokens |
 
-Only `/start`, `/login`, `/help` and `/logout` work before you sign in with
-42. Every other command replies "Sign in with 42 first" until you do. Anyone
-who signs in can use the bot; there is no list of allowed Telegram ids. The
-look-up commands take another login (for example `/stats someone`), and use
-your own when you give none.
+Only `/start`, `/login`, `/help`, `/clear` and `/logout` work before you sign
+in with 42. Every other command replies "Sign in with 42 first" until you do.
+Anyone who signs in can use the bot; there is no list of allowed Telegram
+ids. Commands show your own 42 data.
+
+### /clear
+
+Telegram does not let a bot read a chat's history, so `/clear` deletes by
+message id, going back from the `/clear` message over the last 2000 ids, 100
+at a time. In a private chat a bot may delete both its own messages and
+yours, but only ones sent less than 48 hours ago. Older messages stay; use
+Telegram's own "Clear history" for those. `/clear` does not sign you out and
+does not empty the `/catchup` history.
 
 ## What the bot cannot do
 
@@ -51,7 +61,7 @@ Wallet       10 ₳
 
 ## What the look-up commands read from the 42 API
 
-All of these use the bot's own app token, so they work for any login.
+All of these use the bot's own app token.
 
 | Command | 42 API call | Cached for |
 |---|---|---|

@@ -174,3 +174,11 @@ def test_block_aligns_labels() -> None:
     text = fmt.block("Stats x", [("Level", "1.00"), ("Eval points", "3")])
     assert text.splitlines() == ["===Stats x", "Level        1.00",
                                  "Eval points  3"]
+
+
+def test_clear_batches() -> None:
+    batches = fmt.clear_batches(250, span=250, size=100)
+    assert [len(b) for b in batches] == [100, 100, 50]
+    assert batches[0] == list(range(151, 251))
+    assert batches[-1][0] == 1
+    assert fmt.clear_batches(3) == [[1, 2, 3]]

@@ -34,6 +34,7 @@ COMMANDS = [
     ("holygraph", "Common Core checklist by circle"),
     ("exams", "The next 4 exams at your campus"),
     ("peek", "Who is logged in at your campus"),
+    ("clear", "Delete this chat's last 48 hours"),
     ("logout", "Forget your 42 account"),
     ("help", "List commands"),
 ]
@@ -55,7 +56,7 @@ def build_app(config: Config, accounts: Accounts,
         ("projects", handlers.projects_cmd),
         ("stats", handlers.stats_cmd), ("holygraph", handlers.holygraph_cmd),
         ("exams", handlers.exams_cmd), ("exam_schedule", handlers.exams_cmd),
-        ("peek", handlers.peek_cmd),
+        ("peek", handlers.peek_cmd), ("clear", handlers.clear_cmd),
     ]:
         app.add_handler(CommandHandler(name, func))
     app.add_handler(CallbackQueryHandler(handlers.button))

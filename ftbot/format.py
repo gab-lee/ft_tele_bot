@@ -367,3 +367,16 @@ def format_peek(campus: str, locations: list[dict[str, Any]]) -> str:
     if not seats:
         return block(f"Peek {campus}", [], ["Nobody is logged in right now."])
     return block(f"Peek {campus} ({len(seats)} online)", seats)
+
+
+CLEAR_SPAN = 2000  # message ids /clear walks back over
+CLEAR_BATCH = 100  # Telegram's deleteMessages limit
+
+
+def clear_batches(last_id: int, span: int = CLEAR_SPAN,
+                  size: int = CLEAR_BATCH) -> list[list[int]]:
+    """Message ids from last_id back over span ids, newest first, in
+    batches of at most size ids."""
+    first = max(1, last_id - span + 1)
+    ids = list(range(last_id, first - 1, -1))
+    return [sorted(ids[i:i + size]) for i in range(0, len(ids), size)]
