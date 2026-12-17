@@ -1,0 +1,15 @@
+[Unit]
+Description=42 Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ftbot
+WorkingDirectory=/opt/ft-telegram-bot/app
+EnvironmentFile=/opt/ft-telegram-bot/app/.env
+ExecStart=/opt/ft-telegram-bot/app/.venv/bin/python -m ftbot
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
