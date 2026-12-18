@@ -159,14 +159,6 @@ class IntraClient:
                                      {"page[size]": 100}, 600)
         return list(data)
 
-    async def campus_exams(self, campus_id: int) -> list[dict[str, Any]]:
-        data = await self.cached_get(
-            f"/v2/campus/{campus_id}/exams",
-            {"filter[future]": "true", "sort": "begin_at", "page[size]": 30},
-            600,
-        )
-        return list(data)
-
     async def campus_locations(self, campus_id: int,
                                max_pages: int = 6) -> list[dict[str, Any]]:
         """Everyone logged in at a campus right now (cached for a minute)."""

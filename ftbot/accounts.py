@@ -77,6 +77,14 @@ class Accounts:
                                params={"page[size]": 100})
         return sorted(list(data), key=lambda s: str(s.get("begin_at") or ""))
 
+    async def campus_exams(self, acc: Account,
+                           campus_id: int) -> list[dict[str, Any]]:
+        # The 42 API docs mark this endpoint as needing a user token.
+        data = await self.call(acc, "GET", f"/v2/campus/{campus_id}/exams",
+                               params={"filter[future]": "true",
+                                       "sort": "begin_at", "page[size]": 30})
+        return list(data)
+
     async def open_slot(self, acc: Account, begin_iso: str,
                         end_iso: str) -> list[dict[str, Any]]:
         data = await self.call(acc, "POST", "/v2/slots", data={

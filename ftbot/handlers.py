@@ -669,7 +669,8 @@ async def exams_cmd(update: Update, context: Ctx) -> None:
     campus = await _campus(update, context)
     if campus is None:
         return
-    exams = await _intra(context).campus_exams(campus[0])
+    acc = await _accounts(context).get(_uid(update) or 0)
+    exams = await _accounts(context).campus_exams(acc, campus[0])
     await _send(update, fmt.format_exams(campus[1], exams,
                                          _config(context).timezone),
                 mono=True)

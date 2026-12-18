@@ -60,9 +60,10 @@ intra refuses a slot anyway, the bot shows the intra's reason.
 - **Remove slot**: pick a slot, then confirm. Booked slots are not offered. If
   part of a slot is booked, only the free part is removed.
 - **Move slot**: pick a slot, then a new day, time and length, then confirm.
-  The [42 API docs](https://api.intra.42.fr/apidoc) need a 42 sign-in to
-  read, so an edit endpoint could not be confirmed, and the bot does not change a slot in place. It opens the new slot
-  first and closes the old one only if the new one opened. If the intra
+  The [42 API docs](https://api.intra.42.fr/apidoc) list `PATCH /v2/slots/:id`,
+  but not which fields it accepts, and a slot on the intra is several
+  15-minute pieces, each with its own id. So the bot does not change a slot in
+  place. It opens the new slot first and closes the old one only if the new one opened. If the intra
   refuses the new slot (for example because it overlaps the old one), the
   old slot stays as it is. Slots with any booking cannot be moved.
 
@@ -100,13 +101,14 @@ Wallet       10 ₳
 
 ## What the look-up commands read from the 42 API
 
-All of these use the bot's own app token.
+These use the bot's own app token, except `/exams`, which uses your own 42
+token because the 42 API docs mark that endpoint as needing a user token.
 
 | Command | 42 API call | Cached for |
 |---|---|---|
 | `/stats` | `GET /v2/users/:login` (`cursus_users` for cursus 21) and `GET /v2/users/:id/quests_users` (`common-core-rank-NN` quests) | 2 min, quests 10 min |
 | `/holygraph` | The same two calls: `projects_users` for the checklist, quests for the circle ticks | 2 min, quests 10 min |
-| `/exams` | `GET /v2/campus/:id/exams?filter[future]=true` | 10 min |
+| `/exams` | `GET /v2/campus/:id/exams?filter[future]=true` | not cached |
 | `/peek` | `GET /v2/campus/:id/locations?filter[active]=true`, up to 600 people | 1 min |
 
 The campus is the signed-in person's primary campus on the intra.
