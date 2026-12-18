@@ -46,8 +46,9 @@ then the length (1h, 1h30, 2h, 3h or 4h). The last step shows the slot and an
 "Open slot" button; nothing is created on the intra until you press it. Every
 step has Back and Cancel.
 
-The 42 API docs are behind a 42 sign-in and do not list the slot rules, so
-the menu follows the intra's own slot form: start at least 30 minutes from
+The [42 API docs](https://api.intra.42.fr/apidoc) need a 42 sign-in to read,
+so the slot rules there were not checked when this was built. The menu
+follows the intra's own slot form: start at least 30 minutes from
 now, on a quarter hour, at least 1 hour long, up to 2 weeks ahead. If the
 intra refuses a slot anyway, the bot shows the intra's reason.
 
@@ -59,8 +60,8 @@ intra refuses a slot anyway, the bot shows the intra's reason.
 - **Remove slot**: pick a slot, then confirm. Booked slots are not offered. If
   part of a slot is booked, only the free part is removed.
 - **Move slot**: pick a slot, then a new day, time and length, then confirm.
-  The 42 API docs are behind a 42 sign-in, so an edit endpoint could not be
-  confirmed, and the bot does not change a slot in place. It opens the new slot
+  The [42 API docs](https://api.intra.42.fr/apidoc) need a 42 sign-in to
+  read, so an edit endpoint could not be confirmed, and the bot does not change a slot in place. It opens the new slot
   first and closes the old one only if the new one opened. If the intra
   refuses the new slot (for example because it overlaps the old one), the
   old slot stays as it is. Slots with any booking cannot be moved.
@@ -342,3 +343,9 @@ the proxy forwards to. `Dockerfile` and `deploy/ft-telegram-bot.service`
   public project's recorded tests, not from 42's docs, which need a 42 sign-in.
 - Logs keep the `httpx` logger at WARNING, because its request lines include the
   bot token in the URL.
+
+## References
+
+- 42 API documentation: https://api.intra.42.fr/apidoc (open it signed in to
+  the intra). Check endpoints, scopes and parameters there before changing
+  the bot's 42 API calls.
